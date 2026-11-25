@@ -136,10 +136,11 @@ async function main() {
   const R = riverside.H;
   // Staff with distinct roles; Priya is a second vet with her own schedule.
   for (const [s, roles] of [[priya, ['VETERINARIAN']], [tom, ['RECEPTIONIST']], [ana, ['LAB_TECHNICIAN']], [marcus, ['PHARMACIST']]] as const) await call('POST', '/clinic/staff', { ...R, body: { email: s.email, roles } });
-  const staff = await call<{ id: string; user: { email: string } }[]>('GET', '/clinic/staff', R);
-  const priyaMember = staff.find((m) => m.user?.email === priya.email);
-  const priyaDoctor = await call<{ id: string }>('POST', '/clinic/doctors', { ...R, body: { displayName: 'Dr Priya Nair', memberId: priyaMember?.id, bio: 'Feline medicine and internal medicine.', experienceYears: 8, specializations: ['Feline medicine', 'Internal medicine'] } });
-  await call('PATCH', `/clinic/doctors/${priyaDoctor.id}`, { ...R, body: { acceptsOnlineBooking: true } });
+  // Adding a VETERINARIAN to the staff creates their (linked) doctor profile; complete that one instead of adding another.
+  const staff = await call<{ id: string; email: string; doctor: { id: string } | null }[]>('GET', '/clinic/staff', R);
+  const priyaDoctor = staff.find((m) => m.email === priya.email)?.doctor;
+  if (!priyaDoctor) throw new Error('expected an automatic doctor profile for the veterinarian');
+  await call('PATCH', `/clinic/doctors/${priyaDoctor.id}`, { ...R, body: { displayName: 'Dr Priya Nair', bio: 'Feline medicine and internal medicine.', experienceYears: 8, specializations: ['Feline medicine', 'Internal medicine'], acceptsOnlineBooking: true } });
   await call('PUT', `/clinic/doctors/${priyaDoctor.id}/schedule`, { ...R, body: { rows: Array.from({ length: 5 }, (_, i) => ({ branchId: riverside.branchId, dayOfWeek: i + 1, startTime: '09:00', endTime: '17:00', breakStart: '13:00', breakEnd: '14:00', slotMinutes: 30 })) } });
   await call('POST', `/clinic/doctors/${priyaDoctor.id}/credentials`, { ...R, body: { type: 'LICENSE', title: 'RCVS registration', licenseNumber: 'RCVS-7781234', country: 'GB' } });
   await call('POST', '/clinic/holidays', { ...R, body: { date: dayIso(40), name: 'Staff training day' } });

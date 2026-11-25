@@ -25,3 +25,16 @@ describe('Role-based navigation', () => {
     expect(all).not.toMatch(/pay(ment)?s?\b|checkout|stripe/i);
   });
 });
+
+describe('pageAllowed (direct URL access in the clinic workspace)', () => {
+  it('follows the same permissions as the sidebar, including nested pages', async () => {
+    const { CLINIC_NAV, pageAllowed } = await import('./nav');
+    const admin = ['clinic:settings.manage', 'clinic:prescriptions.read', 'clinic:inventory.manage'];
+    expect(pageAllowed(CLINIC_NAV, '/clinic/pharmacy', admin)).toBe(false);
+    expect(pageAllowed(CLINIC_NAV, '/clinic/pharmacy', ['clinic:pharmacy.manage'])).toBe(true);
+    expect(pageAllowed(CLINIC_NAV, '/clinic/consultations/123', ['clinic:prescriptions.read'])).toBe(false);
+    expect(pageAllowed(CLINIC_NAV, '/clinic/consultations/123', ['clinic:clinical.read'])).toBe(true);
+    expect(pageAllowed(CLINIC_NAV, '/clinic/dashboard', [])).toBe(true);
+    expect(pageAllowed(CLINIC_NAV, '/clinic/unknown-page', [])).toBe(true);
+  });
+});

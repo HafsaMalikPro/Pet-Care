@@ -153,8 +153,9 @@ export default function DashboardPage() {
                         <span className="text-[10px] font-semibold uppercase leading-none">{fmtDateTime(a.startAt, a.branch.timezone, 'MMM')}</span>
                         <span className="text-lg font-bold leading-tight">{fmtDateTime(a.startAt, a.branch.timezone, 'd')}</span>
                       </span>
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{a.pet.name} · {a.service?.name ?? 'Appointment'}</span><span className="block truncate text-xs text-muted-foreground">{fmtDateTime(a.startAt, a.branch.timezone, 'HH:mm')} · {a.doctor.displayName} · {a.clinic.name}</span></span>
-                      <StatusBadge status={a.status} />
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{a.pet.name} · {a.service?.name ?? 'Appointment'}</span><span className="block truncate text-xs text-muted-foreground">{fmtDateTime(a.startAt, a.branch.timezone, 'HH:mm')} · {a.doctor.displayName} · {a.clinic.name}</span>
+                        {/* Below the text: a long status label beside it squeezed the details to nothing in the narrow column. */}
+                        <span className="mt-1 block"><StatusBadge status={a.status} /></span></span>
                     </Link></li>
                   ))}</ul>
                 )}

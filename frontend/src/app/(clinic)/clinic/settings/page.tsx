@@ -139,12 +139,12 @@ function Inner() {
     <>
       <PageHeader title="Clinic settings" description={`Access tier: ${titleCase(q.data.entitlements.planCode)} · up to ${q.data.entitlements.maxBranches} branch(es), ${q.data.entitlements.maxDoctors} doctor(s)`} />
       <Tabs defaultValue={tab}>
-        <TabsList><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="rules">Appointment rules</TabsTrigger><TabsTrigger value="services">Services & prices</TabsTrigger><TabsTrigger value="verification">Verification</TabsTrigger><TabsTrigger value="tier">Access tier</TabsTrigger></TabsList>
+        <TabsList><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="rules">Appointment rules</TabsTrigger><TabsTrigger value="services">Services & prices</TabsTrigger><TabsTrigger value="verification">Verification</TabsTrigger>{clinic.can('clinic:settings.manage') && <TabsTrigger value="tier">Access tier</TabsTrigger>}</TabsList>
         <TabsContent value="profile"><Profile o={q.data} /></TabsContent>
         <TabsContent value="rules"><Rules o={q.data} /></TabsContent>
         <TabsContent value="services"><Services /></TabsContent>
         <TabsContent value="verification"><Verification o={q.data} /></TabsContent>
-        <TabsContent value="tier"><ClinicAccessTier /></TabsContent>
+        {clinic.can('clinic:settings.manage') && <TabsContent value="tier"><ClinicAccessTier /></TabsContent>}
       </Tabs>
     </>
   );

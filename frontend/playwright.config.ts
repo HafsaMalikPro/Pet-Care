@@ -16,7 +16,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:3000', trace: 'retain-on-failure', screenshot: 'only-on-failure' },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // E2E_CHANNEL=chrome runs the installed Google Chrome instead of the bundled Chromium.
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], ...(process.env.E2E_CHANNEL ? { channel: process.env.E2E_CHANNEL } : {}) } }],
   webServer: start ? [
     { command: 'node dist/main.js', cwd: '../backend', url: 'http://localhost:4000/api/v1/health/ready', env: backendEnv, timeout: 120_000, reuseExistingServer: false },
     { command: 'node dist/worker.js', cwd: '../backend', env: backendEnv, wait: { stdout: /PetCare worker started/ }, timeout: 120_000, reuseExistingServer: false },

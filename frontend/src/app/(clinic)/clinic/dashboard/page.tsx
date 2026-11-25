@@ -36,7 +36,7 @@ export default function ClinicDashboardPage() {
     <>
       <PageHeader title={clinic.name} description={d ? `Today, ${fmtDate(`${d.date}T12:00:00Z`, 'EEEE d MMMM')} (${d.timezone})` : 'Today'} actions={clinic.can('clinic:appointments.manage') && <Button asChild><Link href="/clinic/appointments?new=1">New appointment</Link></Button>} />
       {q.isError && <ErrorState error={q.error} onRetry={() => q.refetch()} className="mb-6" />}
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
         {!d ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-[92px]" />) : (<>
           <Stat label="Today’s appointments" value={d.today.total} icon={ClipboardList} />
           <Stat label="Awaiting confirmation" value={d.pendingTotal} icon={Clock} tone="warning" hint={`${d.today.pending} today`} />

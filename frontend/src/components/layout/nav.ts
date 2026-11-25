@@ -104,3 +104,14 @@ export function visibleNav(groups: NavGroup[], permissions?: string[]): NavGroup
     .map((g) => ({ ...g, items: g.items.filter((it) => !it.perms || !permissions || it.perms.some((p) => permissions.includes(p))) }))
     .filter((g) => g.items.length > 0);
 }
+
+/**
+ * Whether the member may open `pathname` directly: the longest nav entry that prefixes the path decides, with the same
+ * any-of rule as the sidebar. Pages without a nav entry, or entries without `perms`, are allowed. UX only: the API
+ * enforces access; this keeps a direct URL from rendering a half-empty page for someone it is hidden from.
+ */
+export function pageAllowed(groups: NavGroup[], pathname: string, permissions: string[]): boolean {
+  const items = groups.flatMap((g) => g.items).filter((it) => pathname === it.href || pathname.startsWith(`${it.href}/`));
+  const best = items.sort((a, b) => b.href.length - a.href.length)[0];
+  return !best?.perms || best.perms.some((p) => permissions.includes(p));
+}

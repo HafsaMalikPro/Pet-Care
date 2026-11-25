@@ -20,7 +20,7 @@ export function Stat({ label, value, hint, icon: Icon, tone = 'primary' }: { lab
     <div className="flex items-center gap-4 rounded-2xl border border-border/80 bg-surface p-5 shadow-[var(--shadow-card)]">
       {Icon && <span className={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl', tones[tone])}><Icon className="h-5 w-5" /></span>}
       <div className="min-w-0">
-        <p className="truncate text-xs font-medium text-muted-foreground">{label}</p>
+        <p className="line-clamp-2 text-xs font-medium leading-snug text-muted-foreground" title={label}>{label}</p>
         <p className="mt-0.5 text-2xl font-bold tabular-nums leading-tight">{value}</p>
         {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
       </div>
