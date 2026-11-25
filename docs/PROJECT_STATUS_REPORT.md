@@ -2,6 +2,14 @@
 
 _Inspection date: 2026-11-25. Read-only inspection: no application code, packages, migrations or data were changed. Detailed evidence: [Feature inventory](COMPLETE_FEATURE_INVENTORY.md) · [Backend](BACKEND_STATUS.md) · [Frontend](FRONTEND_STATUS.md) · [API](API_STATUS.md) · [Testing](TESTING_STATUS.md) · [Remaining work](REMAINING_WORK.md)._
 
+## Update 2026-11-26: full application testing in Chrome
+Since this report was written, Phases 1, 4, 5, 7 and 8 were implemented, and the application was then tested end to end in Google Chrome on realistic data:
+- All 327 endpoints executed by passing tests (249 integration + 58 unit, also 249/249 as the NOBYPASSRLS role).
+- 194 page visits per tour across 7 kinds of user, with 18 UI workflows.
+- 6 application defects fixed. None critical or high remain.
+
+See **FINAL_APPLICATION_TEST_REPORT.md** and the reports it links. Items below that are now done: the stable test suite, the CI fix, the BOLA sweep, functional tests for every route, frontend tests in CI, the browser push client, missing clinic actions, error states, and blog/QA content (in the QA environment). Still open: staging, R2, monitoring, deworming, and the credential-dependent integrations (BLOCKED).
+
 ## 1. The short version
 PetCare is a **feature-rich, working web application that has never been deployed.** Pet owners, clinics and platform admins each have a full set of screens, and every screen talks to the real backend; no mock data was found. The backend compiles, and **169 of 170 integration tests and all 51 backend and 87 frontend unit tests passed during this inspection.** The one failure is an unfinished test helper, not an app bug.
 
