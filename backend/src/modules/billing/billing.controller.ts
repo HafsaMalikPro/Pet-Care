@@ -31,7 +31,7 @@ class UpdateInvoiceDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) notes?: string;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_o, v) => v !== null) @IsDateString() dueAt?: string | null;
 }
-class ReasonDto {
+class VoidReasonDto {
   @ApiProperty() @IsString() @Length(3, 300) reason: string;
 }
 class ListDto extends PaginationQueryDto {
@@ -58,7 +58,7 @@ export class BillingController {
   @Get('clinic/invoices/:invoiceId') @ClinicPermissions('clinic:billing.view') get(@Clinic() c: ClinicContext, @Param('invoiceId', UUID) id: string) { return this.svc.get(c, id); }
   @Patch('clinic/invoices/:invoiceId') @ClinicPermissions('clinic:billing.manage') update(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('invoiceId', UUID) id: string, @Body() d: UpdateInvoiceDto) { return this.svc.update(u, c, id, d); }
   @Post('clinic/invoices/:invoiceId/issue') @HttpCode(200) @ClinicPermissions('clinic:billing.manage') issue(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('invoiceId', UUID) id: string, @ReqMeta() m: RequestMeta) { return this.svc.issue(u, c, id, m); }
-  @Post('clinic/invoices/:invoiceId/void') @HttpCode(200) @ClinicPermissions('clinic:billing.manage') void(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('invoiceId', UUID) id: string, @Body() d: ReasonDto, @ReqMeta() m: RequestMeta) { return this.svc.void(u, c, id, d.reason, m); }
+  @Post('clinic/invoices/:invoiceId/void') @HttpCode(200) @ClinicPermissions('clinic:billing.manage') void(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('invoiceId', UUID) id: string, @Body() d: VoidReasonDto, @ReqMeta() m: RequestMeta) { return this.svc.void(u, c, id, d.reason, m); }
   @Get('clinic/invoices/:invoiceId/pdf') @ClinicPermissions('clinic:billing.view')
   async clinicPdf(@Clinic() c: ClinicContext, @Param('invoiceId', UUID) id: string, @Res({ passthrough: true }) res: Response) { return pdfResponse(res, await this.svc.pdf(null, id, c)); }
 

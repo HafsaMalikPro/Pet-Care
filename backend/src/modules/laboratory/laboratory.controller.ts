@@ -23,7 +23,7 @@ class OrderDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() assignedToId?: string;
   @ApiProperty({ type: [OrderItemDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => OrderItemDto) items: OrderItemDto[];
 }
-class StatusDto {
+class LabStatusDto {
   @ApiProperty({ enum: LabOrderStatus }) @IsEnum(LabOrderStatus) status: LabOrderStatus;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) note?: string;
 }
@@ -44,7 +44,7 @@ class ResultDto {
   @ApiProperty({ type: [ValueDto] }) @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => ValueDto) values: ValueDto[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @IsUUID('4', { each: true }) documentIds?: string[];
 }
-class ReviewDto {
+class LabReviewDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) vetComments?: string;
 }
 class ListDto extends PaginationQueryDto {
@@ -69,9 +69,9 @@ export class LaboratoryController {
   @Get('clinic/lab-orders/:orderId') @ClinicPermissions('clinic:lab.order', 'clinic:lab.process', 'clinic:lab.review')
   get(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('orderId', UUID) id: string) { return this.svc.getOrder(c, id, u.id); }
   @Post('clinic/lab-orders/:orderId/status') @HttpCode(200) @ClinicPermissions('clinic:lab.process', 'clinic:lab.order')
-  status(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('orderId', UUID) id: string, @Body() d: StatusDto, @ReqMeta() m: RequestMeta) { return this.svc.transition(u, c, id, d.status, d.note, m); }
+  status(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('orderId', UUID) id: string, @Body() d: LabStatusDto, @ReqMeta() m: RequestMeta) { return this.svc.transition(u, c, id, d.status, d.note, m); }
   @Post('clinic/lab-results/:resultId/review') @HttpCode(200) @ClinicPermissions('clinic:lab.review')
-  review(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('resultId', UUID) id: string, @Body() d: ReviewDto, @ReqMeta() m: RequestMeta) { return this.svc.review(u, c, id, d, m); }
+  review(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('resultId', UUID) id: string, @Body() d: LabReviewDto, @ReqMeta() m: RequestMeta) { return this.svc.review(u, c, id, d, m); }
 
   @Get('pets/:petId/lab-results') ownerList(@CurrentUser() u: AuthUser, @Param('petId', UUID) p: string) { return this.svc.ownerList(u, p); }
   @Post('pets/:petId/lab-results') ownerCreate(@CurrentUser() u: AuthUser, @Param('petId', UUID) p: string, @Body() d: ResultDto, @ReqMeta() m: RequestMeta) { return this.svc.ownerCreate(u, p, d, m); }

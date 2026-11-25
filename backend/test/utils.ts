@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModuleBuilder } from '@nestjs/testing';
-import { promises as fs } from 'fs';
+import { appendFileSync, promises as fs } from 'fs';
 import { join } from 'path';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -11,9 +11,23 @@ import { setupApp } from '../src/setup-app';
 export async function createTestApp(configure: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b): Promise<{ app: INestApplication; prisma: PrismaService }> {
   const moduleRef = await configure(Test.createTestingModule({ imports: [AppModule] })).compile();
   const app = moduleRef.createNestApplication({ bodyParser: false });
+  traceRequests(app);
   setupApp(app);
   await app.init();
   return { app, prisma: app.get(PrismaService) };
+}
+
+/**
+ * Opt-in execution trace for docs/API_TEST_REPORT.md: with API_TRACE_FILE set, every request handled by a test app
+ * appends "METHOD<TAB>route pattern<TAB>status". Does nothing otherwise.
+ */
+function traceRequests(app: INestApplication) {
+  const file = process.env.API_TRACE_FILE;
+  if (!file) return;
+  app.use((req: { method: string; route?: { path?: string }; originalUrl: string }, res: { statusCode: number; on(e: string, f: () => void): void }, next: () => void) => {
+    res.on('finish', () => appendFileSync(file, `${req.method}\t${req.route?.path ?? `UNMATCHED ${req.originalUrl.split('?')[0]}`}\t${res.statusCode}\n`));
+    next();
+  });
 }
 
 let counter = 0;

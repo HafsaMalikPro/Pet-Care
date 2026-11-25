@@ -9,7 +9,7 @@ import { Errors } from '../../common/errors';
 import { HHMM, isValidTimeZone } from '../../common/utils/time';
 import { PrescriptionsService } from './prescriptions.service';
 
-class ItemDto {
+class PrescriptionItemDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() medicationId?: string;
   @ApiProperty() @IsString() @Length(1, 160) medicationName: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) activeIngredient?: string;
@@ -27,7 +27,7 @@ class ItemDto {
   @ApiPropertyOptional({ description: 'Where legally permitted' }) @IsOptional() @IsInt() @Min(0) @Max(12) refillsAllowed?: number;
 }
 export class PrescriptionDto {
-  @ApiProperty({ type: [ItemDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[];
+  @ApiProperty({ type: [PrescriptionItemDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PrescriptionItemDto) items: PrescriptionItemDto[];
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) notes?: string;
   @ApiPropertyOptional({ description: 'Owner-reported: name of the prescribing vet' }) @IsOptional() @IsString() @MaxLength(160) prescriberName?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() consultationId?: string;

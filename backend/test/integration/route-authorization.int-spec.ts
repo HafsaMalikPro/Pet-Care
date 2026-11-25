@@ -3,7 +3,10 @@ import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { PrismaService } from '../../src/infrastructure/database/prisma.service';
 import { collectRoutes, RouteInfo, routeKey } from '../route-inventory';
+import { getMetadataStorage } from 'class-validator';
 import { synthesizeBody } from '../request-bodies';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { defaultMetadataStorage } = require('class-transformer/cjs/storage') as typeof import('class-transformer/types/storage');
 import { PUBLIC_ROUTES, STEP_UP_REQUIRED } from '../authz-policy';
 import { auth, clinicHeaders, createClinic, createTestApp, registerUser, TestClinic, TestUser } from '../utils';
 
@@ -46,6 +49,25 @@ describe('Route authorization sweep', () => {
       const keys = routes.map(routeKey);
       expect(new Set(keys).size).toBe(keys.length);
       expect(routes.length).toBeGreaterThan(300);
+    });
+
+    it('uses a unique class name for every request body DTO (Swagger keys schemas by name)', () => {
+      const byName = new Map<string, Set<object>>();
+      const seen = new Set<object>();
+      // Walk nested DTOs too (@ValidateNested + @Type), which Swagger also registers by class name.
+      const visit = (cls: object) => {
+        if (seen.has(cls)) return;
+        seen.add(cls);
+        const name = (cls as { name: string }).name;
+        byName.set(name, (byName.get(name) ?? new Set()).add(cls));
+        for (const m of getMetadataStorage().getTargetValidationMetadatas(cls as never, '', true, false)) {
+          if (m.type !== 'nestedValidation') continue;
+          const t = defaultMetadataStorage.findTypeMetadata(cls as never, m.propertyName)?.typeFunction?.() as object | undefined;
+          if (t) visit(t);
+        }
+      };
+      for (const r of routes) if (r.bodyType) visit(r.bodyType);
+      expect([...byName].filter(([, classes]) => classes.size > 1).map(([n]) => n)).toEqual([]);
     });
 
     it('exposes exactly the reviewed public routes', () => {

@@ -9,7 +9,7 @@ import { PaginationQueryDto } from '../../common/pagination/pagination';
 import { InventoryService } from './inventory.service';
 import { PharmacyService } from './pharmacy.service';
 
-class ItemDto {
+class InventoryItemDto {
   @ApiProperty() @IsString() @Length(1, 60) sku: string;
   @ApiProperty() @IsString() @Length(1, 160) name: string;
   @ApiProperty({ enum: InventoryCategory }) @IsEnum(InventoryCategory) category: InventoryCategory;
@@ -21,7 +21,7 @@ class ItemDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() branchId?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isActive?: boolean;
 }
-class UpdateItemDto extends PartialType(ItemDto) {}
+class UpdateInventoryItemDto extends PartialType(InventoryItemDto) {}
 class ReceiveDto {
   @ApiProperty() @IsString() @Length(1, 60) lotNumber: string;
   @ApiProperty() @IsInt() @Min(1) @Max(1_000_000) quantity: number;
@@ -60,8 +60,8 @@ export class InventoryController {
   constructor(private readonly inv: InventoryService, private readonly pharmacy: PharmacyService) {}
 
   @Get('inventory') @ClinicPermissions('clinic:inventory.manage') list(@Clinic() c: ClinicContext, @Query() q: ItemsQuery) { return this.inv.list(c, q); }
-  @Post('inventory') @ClinicPermissions('clinic:inventory.manage') create(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Body() d: ItemDto) { return this.inv.create(u, c, d); }
-  @Patch('inventory/:id') @ClinicPermissions('clinic:inventory.manage') update(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('id', UUID) id: string, @Body() d: UpdateItemDto) { return this.inv.update(u, c, id, d); }
+  @Post('inventory') @ClinicPermissions('clinic:inventory.manage') create(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Body() d: InventoryItemDto) { return this.inv.create(u, c, d); }
+  @Patch('inventory/:id') @ClinicPermissions('clinic:inventory.manage') update(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('id', UUID) id: string, @Body() d: UpdateInventoryItemDto) { return this.inv.update(u, c, id, d); }
   @Post('inventory/:id/receive') @ClinicPermissions('clinic:inventory.manage') receive(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('id', UUID) id: string, @Body() d: ReceiveDto, @ReqMeta() m: RequestMeta) { return this.inv.receive(u, c, id, d, m); }
   @Post('inventory/:id/adjust') @ClinicPermissions('clinic:inventory.manage') adjust(@CurrentUser() u: AuthUser, @Clinic() c: ClinicContext, @Param('id', UUID) id: string, @Body() d: AdjustDto, @ReqMeta() m: RequestMeta) { return this.inv.adjust(u, c, id, d, m); }
   @Get('inventory/:id/movements') @ClinicPermissions('clinic:inventory.manage') movements(@Clinic() c: ClinicContext, @Param('id', UUID) id: string) { return this.inv.movements(c, id); }
