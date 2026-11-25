@@ -1,0 +1,54 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockApi, renderWithQuery } from '@/test/render';
+
+const upload = vi.fn(async (_u: unknown, _f: Blob, onProgress?: (n: number) => void) => { onProgress?.(100); });
+vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), uploadToSignedUrl: (...a: Parameters<typeof upload>) => upload(...a), sha256Hex: async () => 'a'.repeat(64) }));
+const { DocumentUpload } = await import('./file-upload');
+
+const file = (name: string, type: string, size = 1024) => { const f = new File(['x'], name, { type }); Object.defineProperty(f, 'size', { value: size }); return f; };
+const init = { document: { id: 'doc1' }, version: 1, upload: { method: 'PUT', url: 'https://bucket.example/put', headers: { 'Content-Type': 'application/pdf' } } };
+
+describe('Document upload', () => {
+  afterEach(() => { vi.unstubAllGlobals(); upload.mockClear(); });
+
+  it('rejects files over 25 MB and disallowed types without contacting the server', async () => {
+    const calls = mockApi({});
+    renderWithQuery(<DocumentUpload initPath="/pets/p1/documents" meta={{ title: 'Lab' }} />);
+    await userEvent.upload(screen.getByLabelText('Upload document'), file('scan.pdf', 'application/pdf', 26 * 1024 * 1024));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/up to 25\.0 MB/);
+    await userEvent.upload(screen.getByLabelText('Upload document'), file('run.exe', 'application/x-msdownload'), { applyAccept: false });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Allowed: PDF, PNG/);
+    expect(calls).toHaveLength(0);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('declares size, type and checksum, uploads to the signed URL, then asks the server to verify', async () => {
+    const calls = mockApi({ 'POST /pets/p1/documents': () => init, 'POST /documents/doc1/versions/1/complete': () => ({ uploadStatus: 'AVAILABLE', rejectReason: null }) });
+    const onUploaded = vi.fn();
+    renderWithQuery(<DocumentUpload initPath="/pets/p1/documents" meta={{ title: 'Lab' }} onUploaded={onUploaded} />);
+    await userEvent.upload(screen.getByLabelText('Upload document'), file('blood.pdf', 'application/pdf', 2048));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledWith('doc1'));
+    expect(calls[0].body).toEqual({ title: 'Lab', fileName: 'blood.pdf', mimeType: 'application/pdf', sizeBytes: 2048, checksumSha256: 'a'.repeat(64) });
+    expect(upload.mock.calls[0][0]).toEqual(init.upload);
+    expect(screen.getByText('blood.pdf saved')).toBeTruthy();
+  });
+
+  it('reports server-side rejection (e.g. checksum mismatch or malware) instead of claiming success', async () => {
+    mockApi({ 'POST /pets/p1/documents': () => init, 'POST /documents/doc1/versions/1/complete': () => ({ uploadStatus: 'REJECTED', rejectReason: 'Checksum mismatch' }) });
+    const onUploaded = vi.fn();
+    renderWithQuery(<DocumentUpload initPath="/pets/p1/documents" meta={{}} onUploaded={onUploaded} />);
+    await userEvent.upload(screen.getByLabelText('Upload document'), file('blood.pdf', 'application/pdf'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Checksum mismatch');
+    expect(onUploaded).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed transfer to storage', async () => {
+    upload.mockRejectedValueOnce(new Error('Upload failed. Check your connection.'));
+    mockApi({ 'POST /pets/p1/documents': () => init });
+    renderWithQuery(<DocumentUpload initPath="/pets/p1/documents" meta={{}} />);
+    await userEvent.upload(screen.getByLabelText('Upload document'), file('blood.pdf', 'application/pdf'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Upload failed. Check your connection.');
+  });
+});

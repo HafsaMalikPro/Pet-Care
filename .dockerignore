@@ -1,0 +1,15 @@
+**/node_modules
+**/.next
+**/.next.nosync
+**/dist
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+**/storage
+**/*.log
+.git
+.DS_Store
+Pet care.pdf
+frontend/test-results
+frontend/playwright-report

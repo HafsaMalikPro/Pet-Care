@@ -1,0 +1,40 @@
+'use client';
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+
+const axis = { fontSize: 11, fill: '#615d75' };
+
+/** Health trend line chart (real data only; Part 21 forbids fake charts). */
+export function TrendLine({ data, unit, target, label }: { data: { x: string; y: number }[]; unit: string; target?: number | null; label: string }) {
+  if (data.length < 2) return <p className="py-8 text-center text-sm text-muted-foreground">Add at least two measurements to see a trend.</p>;
+  return (
+    <div className="h-64 w-full" role="img" aria-label={`${label} trend chart`}>
+      <ResponsiveContainer>
+        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -8 }}>
+          <CartesianGrid stroke="#ebe8f4" strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="x" tick={axis} tickLine={false} axisLine={false} minTickGap={24} />
+          <YAxis tick={axis} tickLine={false} axisLine={false} domain={['auto', 'auto']} width={48} unit={` ${unit}`} />
+          <Tooltip formatter={(v) => [`${v} ${unit}`, label]} contentStyle={{ borderRadius: 12, border: '1px solid #ebe8f4', fontSize: 12 }} />
+          {target != null && <ReferenceLine y={target} stroke="#e8684a" strokeDasharray="4 4" label={{ value: 'Goal', fontSize: 11, fill: '#e8684a', position: 'insideTopRight' }} />}
+          <Line type="monotone" dataKey="y" stroke="#6941c6" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function DailyBars({ data, goal, unit }: { data: { x: string; y: number }[]; goal?: number | null; unit: string }) {
+  return (
+    <div className="h-56 w-full" role="img" aria-label="Daily activity chart">
+      <ResponsiveContainer>
+        <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -12 }}>
+          <CartesianGrid stroke="#ebe8f4" strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="x" tick={axis} tickLine={false} axisLine={false} />
+          <YAxis tick={axis} tickLine={false} axisLine={false} width={40} />
+          <Tooltip formatter={(v) => [`${v} ${unit}`, 'Activity']} contentStyle={{ borderRadius: 12, border: '1px solid #ebe8f4', fontSize: 12 }} />
+          {goal ? <ReferenceLine y={goal} stroke="#e8684a" strokeDasharray="4 4" /> : null}
+          <Bar dataKey="y" fill="#6941c6" radius={[4, 4, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}

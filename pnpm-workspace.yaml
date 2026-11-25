@@ -1,0 +1,22 @@
+packages:
+  - backend
+  - frontend
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true
+  argon2: true
+  esbuild: true
+  msgpackr-extract: true
+  sharp: true
+  '@scarf/scarf': false
+# Security overrides (pnpm audit). The Anthropic SDK declares zod as an optional peer (^3.25 || ^4);
+# pin it to a patched 4.x without affecting the frontend's own zod 3 dependency.
+overrides:
+  '@anthropic-ai/sdk>zod': ^4.6.6
+minimumReleaseAgeExclude:
+  - '@aws-sdk/client-s3@3.1173.0'
+  - '@aws-sdk/s3-request-presigner@3.1173.0'
+# iCloud syncs ~/Desktop and evicts file contents ("dataless"), so the package
+# contents live outside it. Only symlinks remain inside the project tree.
+virtualStoreDir: /Users/macbookair/.local/share/petcare-pnpm/virtual-store

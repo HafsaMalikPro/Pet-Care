@@ -1,0 +1,2871 @@
+// PetCare database schema (PostgreSQL + Prisma).
+// Table names follow PROJECT_DOCUMENTATION.md §12 (snake_case via @@map).
+// Conventions: UUID ids, createdAt/updatedAt, no cascading deletes of medical history.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [btree_gist, citext, pg_trgm]
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum RoleCode {
+  SUPER_ADMIN
+  PLATFORM_ADMIN
+  PET_OWNER
+  HOUSEHOLD_MEMBER
+  VETERINARIAN
+  CLINIC_ADMIN
+  RECEPTIONIST
+  VETERINARY_NURSE
+  LAB_TECHNICIAN
+  PHARMACIST
+  CAREGIVER
+  GROOMER
+  PET_SITTER
+}
+
+enum RoleScope {
+  PLATFORM
+  CLINIC
+  HOUSEHOLD
+}
+
+enum UnitSystem {
+  METRIC
+  IMPERIAL
+}
+
+enum MemberStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+  EXPIRED
+}
+
+enum PetGender {
+  MALE
+  FEMALE
+  UNKNOWN
+}
+
+enum NeuterStatus {
+  NEUTERED
+  INTACT
+  UNKNOWN
+}
+
+enum PetStatus {
+  ACTIVE
+  ARCHIVED
+  DECEASED
+}
+
+enum DataSource {
+  OWNER
+  CLINIC
+  SYSTEM
+}
+
+enum VerificationStatus {
+  OWNER_REPORTED
+  DRAFT
+  VERIFIED
+  AMENDED
+}
+
+enum MedicalRecordType {
+  CONSULTATION_NOTE
+  DIAGNOSIS
+  TREATMENT
+  SURGERY
+  PROCEDURE
+  VACCINATION
+  LAB_RESULT
+  PRESCRIPTION
+  IMAGING
+  ALLERGY
+  NOTE
+  OTHER
+}
+
+enum DocumentCategory {
+  MEDICAL_RECORD
+  LAB_REPORT
+  PRESCRIPTION
+  VACCINATION_CERTIFICATE
+  IMAGING
+  INVOICE
+  INSURANCE
+  CLINIC_DOCUMENT
+  OTHER
+}
+
+enum UploadStatus {
+  PENDING_UPLOAD
+  PROCESSING
+  AVAILABLE
+  REJECTED
+}
+
+enum ScanStatus {
+  PENDING
+  CLEAN
+  INFECTED
+  SKIPPED
+  FAILED
+}
+
+enum ConditionStatus {
+  ACTIVE
+  MANAGED
+  RESOLVED
+}
+
+enum Severity {
+  MILD
+  MODERATE
+  SEVERE
+  UNKNOWN
+}
+
+enum ClinicVerificationStatus {
+  PENDING
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
+enum CredentialStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+enum ConsultationType {
+  IN_PERSON
+  VIRTUAL
+  HOME_VISIT
+}
+
+enum AppointmentStatus {
+  DRAFT
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED_BY_OWNER
+  CANCELLED_BY_CLINIC
+  RESCHEDULE_REQUESTED
+  NO_SHOW
+}
+
+enum AppointmentSource {
+  ONLINE
+  CLINIC
+}
+
+enum ConsultationStatus {
+  IN_PROGRESS
+  SIGNED
+}
+
+enum TreatmentType {
+  MEDICATION
+  PROCEDURE
+  SURGERY
+  THERAPY
+  OTHER
+}
+
+enum TreatmentStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum PrescriptionStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  DISCONTINUED
+  CANCELLED
+}
+
+enum ScheduleStatus {
+  ACTIVE
+  STOPPED
+  SUPERSEDED
+  COMPLETED
+}
+
+enum DoseStatus {
+  GIVEN
+  MISSED
+  SKIPPED
+}
+
+enum MedicationChangeType {
+  CREATED
+  UPDATED
+  DISCONTINUED
+  COMPLETED
+}
+
+enum LabOrderStatus {
+  REQUESTED
+  SCHEDULED
+  SAMPLE_COLLECTED
+  PROCESSING
+  RESULT_READY
+  REVIEWED
+  CANCELLED
+}
+
+enum LabPriority {
+  ROUTINE
+  URGENT
+  STAT
+}
+
+enum LabTestType {
+  BLOOD
+  URINE
+  STOOL
+  IMAGING
+  OTHER
+}
+
+enum LabFlag {
+  NORMAL
+  LOW
+  HIGH
+  ABNORMAL
+  CRITICAL
+}
+
+enum FoodType {
+  DRY
+  WET
+  RAW
+  HOMEMADE
+  TREAT
+  SUPPLEMENT
+  OTHER
+}
+
+enum ConsumptionLevel {
+  ALL
+  PARTIAL
+  NONE
+}
+
+enum ActivityType {
+  WALK
+  RUN
+  PLAY
+  SWIM
+  TRAINING
+  OTHER
+}
+
+enum GroomingType {
+  BATH
+  NAIL_TRIM
+  EAR_CLEANING
+  BRUSHING
+  HAIRCUT
+  PROFESSIONAL_GROOMING
+  OTHER
+}
+
+enum DentalType {
+  BRUSHING
+  DENTAL_CHEW
+  PROFESSIONAL_CLEANING
+  DENTAL_EXAM
+  OTHER
+}
+
+enum CareTaskType {
+  FEEDING
+  MEDICATION
+  WALKING
+  APPOINTMENTS
+  GROOMING
+  OTHER
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID
+  REFUNDED
+}
+
+enum InvoiceItemType {
+  CONSULTATION
+  PROCEDURE
+  MEDICATION
+  LABORATORY
+  OTHER
+}
+
+enum PaymentMethod {
+  CARD_ONLINE
+  CARD_TERMINAL
+  CASH
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum InventoryCategory {
+  MEDICATION
+  VACCINE
+  SUPPLY
+  FOOD
+  OTHER
+}
+
+enum InventoryMovementType {
+  RECEIVE
+  DISPENSE
+  ADJUST
+  RETURN
+  EXPIRE
+}
+
+enum PharmacyOrderStatus {
+  PENDING
+  DISPENSED
+  CANCELLED
+}
+
+enum ConversationStatus {
+  OPEN
+  CLOSED
+}
+
+enum NotificationCategory {
+  APPOINTMENT
+  VACCINATION
+  MEDICATION
+  LABORATORY
+  PRESCRIPTION
+  PAYMENT
+  CAREGIVER
+  FOLLOW_UP
+  CARE
+  ACCOUNT
+  SYSTEM
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  PUSH
+  SMS
+  WHATSAPP
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum ReminderSource {
+  APPOINTMENT
+  VACCINATION
+  MEDICATION
+  FOLLOW_UP
+  GROOMING
+  DENTAL
+  FEEDING
+}
+
+enum ReminderStatus {
+  SCHEDULED
+  SENT
+  CANCELLED
+  FAILED
+}
+
+enum PlanAudience {
+  OWNER
+  CLINIC
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum ReviewStatus {
+  PUBLISHED
+  PENDING_MODERATION
+  HIDDEN
+  REMOVED
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ContentType {
+  BLOG
+  HELP
+  LIBRARY
+}
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ExportStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum LifeStage {
+  JUVENILE
+  YOUNG_ADULT
+  MATURE_ADULT
+  SENIOR
+}
+
+// ─────────────────────── Authentication & users ───────────────────────
+
+model User {
+  id              String     @id @default(uuid()) @db.Uuid
+  email           String     @unique @db.Citext
+  passwordHash    String?
+  emailVerifiedAt DateTime?
+  status          UserStatus @default(ACTIVE)
+  mfaEnabled      Boolean    @default(false)
+  mfaSecret       String?
+  isDemo          Boolean    @default(false)
+  lastLoginAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  deletedAt       DateTime?
+
+  profile             UserProfile?
+  sessions            UserSession[]
+  oauthAccounts       OAuthAccount[]
+  emailVerifications  EmailVerification[]
+  passwordResets      PasswordReset[]
+  roles               UserRole[]
+  householdMembers    HouseholdMember[]
+  clinicMemberships   ClinicMember[]
+  petAccess           PetAccessPermission[]    @relation("PetAccessUser")
+  ownedPets           Pet[]                    @relation("PetPrimaryOwner")
+  notifications       Notification[]
+  notificationPrefs   NotificationPreference[]
+  pushSubscriptions   PushSubscription[]
+  appointmentsBooked  Appointment[]            @relation("AppointmentBookedBy")
+  reviews             Review[]
+  supportTickets      SupportTicket[]          @relation("TicketRequester")
+  conversationMembers ConversationMember[]
+  messages            Message[]
+  careAssignments     CareAssignment[]
+  loginEvents         LoginEvent[]
+  aiConversations     AiConversation[]
+  dataExports         DataExport[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  id              String     @id @default(uuid()) @db.Uuid
+  userId          String     @unique @db.Uuid
+  firstName       String
+  lastName        String
+  phone           String?
+  avatarKey       String?
+  timezone        String     @default("UTC")
+  locale          String     @default("en")
+  unitSystem      UnitSystem @default(METRIC)
+  /// Quiet hours ("HH:mm" in the user's timezone) for push/SMS/email reminders (Part 16).
+  quietHoursStart String?
+  quietHoursEnd   String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  user            User       @relation(fields: [userId], references: [id])
+
+  @@map("user_profiles")
+}
+
+model UserSession {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @db.Uuid
+  userAgent    String?
+  ipAddress    String?
+  lastSeenAt   DateTime       @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokeReason String?
+  /// WEB (refresh via httpOnly cookie) or NATIVE (refresh token in the request body, e.g. React Native).
+  clientType   String         @default("WEB")
+  deviceName   String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  user         User           @relation(fields: [userId], references: [id])
+  tokens       RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@map("user_sessions")
+}
+
+model RefreshToken {
+  id        String      @id @default(uuid()) @db.Uuid
+  sessionId String      @db.Uuid
+  tokenHash String      @unique
+  usedAt    DateTime?
+  revokedAt DateTime?
+  expiresAt DateTime
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  session   UserSession @relation(fields: [sessionId], references: [id])
+
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+model LoginEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  email     String
+  success   Boolean
+  method    String
+  reason    String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("login_events")
+}
+
+model OAuthAccount {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @db.Uuid
+  provider          String
+  providerAccountId String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id])
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+model EmailVerification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("email_verifications")
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        RoleCode         @unique
+  name        String
+  scope       RoleScope
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  description String
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String     @id @default(uuid()) @db.Uuid
+  roleId       String     @db.Uuid
+  permissionId String     @db.Uuid
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+/// Platform-scoped role assignments (SUPER_ADMIN, PLATFORM_ADMIN, PET_OWNER).
+/// Clinic roles live in clinic_members; household roles in household_members.
+model UserRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  roleId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id])
+  role      Role     @relation(fields: [roleId], references: [id])
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+// ─────────────────────────── Households ───────────────────────────
+
+model Household {
+  id          String                @id @default(uuid()) @db.Uuid
+  name        String
+  createdById String                @db.Uuid
+  isDemo      Boolean               @default(false)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  members     HouseholdMember[]
+  invitations HouseholdInvitation[]
+  pets        Pet[]
+  assignments CareAssignment[]
+
+  @@map("households")
+}
+
+model HouseholdMember {
+  id          String       @id @default(uuid()) @db.Uuid
+  householdId String       @db.Uuid
+  userId      String       @db.Uuid
+  role        RoleCode
+  status      MemberStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  household   Household    @relation(fields: [householdId], references: [id])
+  user        User         @relation(fields: [userId], references: [id])
+
+  @@unique([householdId, userId])
+  @@index([userId])
+  @@map("household_members")
+}
+
+model HouseholdInvitation {
+  id              String           @id @default(uuid()) @db.Uuid
+  householdId     String           @db.Uuid
+  email           String           @db.Citext
+  role            RoleCode
+  tokenHash       String           @unique
+  petIds          String[]         @db.Uuid
+  permissions     String[]
+  accessExpiresAt DateTime?
+  status          InvitationStatus @default(PENDING)
+  invitedById     String           @db.Uuid
+  expiresAt       DateTime
+  respondedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  household       Household        @relation(fields: [householdId], references: [id])
+
+  @@index([email, status])
+  @@index([householdId])
+  @@map("household_invitations")
+}
+
+/// Per-pet grants to household members/caregivers (codes: VIEW_PET_PROFILE, ...).
+model PetAccessPermission {
+  id          String    @id @default(uuid()) @db.Uuid
+  petId       String    @db.Uuid
+  userId      String    @db.Uuid
+  permissions String[]
+  grantedById String    @db.Uuid
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  pet         Pet       @relation(fields: [petId], references: [id])
+  user        User      @relation("PetAccessUser", fields: [userId], references: [id])
+
+  @@unique([petId, userId])
+  @@index([userId])
+  @@map("pet_access_permissions")
+}
+
+enum PetTransferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+/// Ownership transfer (breeders, rescues, rehoming): the pet and its full history move to the recipient's household.
+model PetTransfer {
+  id               String            @id @default(uuid()) @db.Uuid
+  petId            String            @db.Uuid
+  fromUserId       String            @db.Uuid
+  toEmail          String            @db.Citext
+  toUserId         String?           @db.Uuid
+  tokenHash        String            @unique
+  status           PetTransferStatus @default(PENDING)
+  message          String?
+  keepClinicAccess Boolean           @default(false)
+  expiresAt        DateTime
+  respondedAt      DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  pet              Pet               @relation(fields: [petId], references: [id])
+
+  @@index([petId, status])
+  @@index([toEmail, status])
+  @@map("pet_transfers")
+}
+
+model CareAssignment {
+  id          String       @id @default(uuid()) @db.Uuid
+  householdId String       @db.Uuid
+  petId       String       @db.Uuid
+  userId      String       @db.Uuid
+  taskType    CareTaskType
+  schedule    String?
+  notes       String?
+  active      Boolean      @default(true)
+  createdById String       @db.Uuid
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  household   Household    @relation(fields: [householdId], references: [id])
+  pet         Pet          @relation(fields: [petId], references: [id])
+  user        User         @relation(fields: [userId], references: [id])
+
+  @@index([petId])
+  @@index([householdId])
+  @@index([userId])
+  @@map("care_assignments")
+}
+
+// ─────────────────────────── Pet management ───────────────────────────
+
+model Species {
+  id              String                @id @default(uuid()) @db.Uuid
+  code            String                @unique
+  name            String
+  sortOrder       Int                   @default(0)
+  isActive        Boolean               @default(true)
+  source          String?
+  sourceUpdatedAt DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  breeds          Breed[]
+  pets            Pet[]
+  lifeStages      LifeStageDefinition[]
+
+  @@map("species")
+}
+
+model Breed {
+  id              String    @id @default(uuid()) @db.Uuid
+  speciesId       String    @db.Uuid
+  name            String
+  isActive        Boolean   @default(true)
+  source          String?
+  sourceUpdatedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  species         Species   @relation(fields: [speciesId], references: [id])
+  pets            Pet[]
+
+  @@unique([speciesId, name])
+  @@map("breeds")
+}
+
+model LifeStageDefinition {
+  id              String    @id @default(uuid()) @db.Uuid
+  speciesId       String    @db.Uuid
+  stage           LifeStage
+  label           String
+  minAgeMonths    Int
+  maxAgeMonths    Int?
+  description     String
+  careFocus       String[]
+  source          String
+  sourceUpdatedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  species         Species   @relation(fields: [speciesId], references: [id])
+
+  @@unique([speciesId, stage])
+  @@map("life_stage_definitions")
+}
+
+model Pet {
+  id                      String       @id @default(uuid()) @db.Uuid
+  householdId             String       @db.Uuid
+  primaryOwnerId          String       @db.Uuid
+  name                    String
+  speciesId               String       @db.Uuid
+  breedId                 String?      @db.Uuid
+  breedText               String?
+  gender                  PetGender    @default(UNKNOWN)
+  dateOfBirth             DateTime?    @db.Date
+  estimatedAgeMonths      Int?
+  weightKg                Decimal?     @db.Decimal(7, 3)
+  heightCm                Decimal?     @db.Decimal(6, 2)
+  color                   String?
+  adoptionDate            DateTime?    @db.Date
+  neuterStatus            NeuterStatus @default(UNKNOWN)
+  previousVeterinarian    String?
+  specialCareInstructions String?
+  foodPreferences         String?
+  dietaryRestrictions     String?
+  targetWeightKg          Decimal?     @db.Decimal(7, 3)
+  dailyActivityGoalMin    Int?
+  photoKey                String?
+  status                  PetStatus    @default(ACTIVE)
+  archivedAt              DateTime?
+  isDemo                  Boolean      @default(false)
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
+
+  household           Household             @relation(fields: [householdId], references: [id])
+  primaryOwner        User                  @relation("PetPrimaryOwner", fields: [primaryOwnerId], references: [id])
+  species             Species               @relation(fields: [speciesId], references: [id])
+  breed               Breed?                @relation(fields: [breedId], references: [id])
+  photos              PetPhoto[]
+  identifiers         PetIdentifier[]
+  insurance           PetInsurance[]
+  emergencyContacts   PetEmergencyContact[]
+  allergies           PetAllergy[]
+  conditions          PetCondition[]
+  accessGrants        PetAccessPermission[]
+  transfers           PetTransfer[]
+  clinicShares        MedicalRecordAccess[]
+  medicalRecords      MedicalRecord[]
+  documents           MedicalDocument[]
+  appointments        Appointment[]
+  consultations       Consultation[]
+  diagnoses           Diagnosis[]
+  treatments          Treatment[]
+  prescriptions       Prescription[]
+  medicationSchedules MedicationSchedule[]
+  medicationLogs      MedicationLog[]
+  vaccinations        Vaccination[]
+  labOrders           LabOrder[]
+  labResults          LabResult[]
+  feedingPlans        FeedingPlan[]
+  feedingLogs         FeedingLog[]
+  nutritionLogs       NutritionLog[]
+  weightLogs          WeightLog[]
+  activityLogs        ActivityLog[]
+  groomingLogs        GroomingLog[]
+  dentalLogs          DentalLog[]
+  reminders           Reminder[]
+  invoices            Invoice[]
+  careAssignments     CareAssignment[]
+  conversations       Conversation[]
+  passportExports     DataExport[]
+
+  @@index([householdId])
+  @@index([primaryOwnerId])
+  @@map("pets")
+}
+
+model PetPhoto {
+  id         String   @id @default(uuid()) @db.Uuid
+  petId      String   @db.Uuid
+  storageKey String
+  mimeType   String
+  sizeBytes  Int
+  isPrimary  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  pet        Pet      @relation(fields: [petId], references: [id])
+
+  @@index([petId])
+  @@map("pet_photos")
+}
+
+model PetIdentifier {
+  id        String   @id @default(uuid()) @db.Uuid
+  petId     String   @db.Uuid
+  type      String
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  pet       Pet      @relation(fields: [petId], references: [id])
+
+  @@unique([type, value])
+  @@index([petId])
+  @@map("pet_identifiers")
+}
+
+model PetInsurance {
+  id           String    @id @default(uuid()) @db.Uuid
+  petId        String    @db.Uuid
+  provider     String
+  policyNumber String
+  coverage     String?
+  validFrom    DateTime? @db.Date
+  validTo      DateTime? @db.Date
+  contactPhone String?
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  pet          Pet       @relation(fields: [petId], references: [id])
+
+  @@index([petId])
+  @@map("pet_insurance")
+}
+
+model PetEmergencyContact {
+  id           String   @id @default(uuid()) @db.Uuid
+  petId        String   @db.Uuid
+  name         String
+  relationship String?
+  phone        String
+  email        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  pet          Pet      @relation(fields: [petId], references: [id])
+
+  @@index([petId])
+  @@map("pet_emergency_contacts")
+}
+
+model PetAllergy {
+  id                 String             @id @default(uuid()) @db.Uuid
+  petId              String             @db.Uuid
+  allergen           String
+  reaction           String?
+  severity           Severity           @default(UNKNOWN)
+  source             DataSource         @default(OWNER)
+  verificationStatus VerificationStatus @default(OWNER_REPORTED)
+  clinicId           String?            @db.Uuid
+  recordedById       String             @db.Uuid
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  pet                Pet                @relation(fields: [petId], references: [id])
+
+  @@index([petId])
+  @@map("pet_allergies")
+}
+
+model PetCondition {
+  id                 String             @id @default(uuid()) @db.Uuid
+  petId              String             @db.Uuid
+  name               String
+  diagnosedAt        DateTime?          @db.Date
+  status             ConditionStatus    @default(ACTIVE)
+  notes              String?
+  source             DataSource         @default(OWNER)
+  verificationStatus VerificationStatus @default(OWNER_REPORTED)
+  clinicId           String?            @db.Uuid
+  recordedById       String             @db.Uuid
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  pet                Pet                @relation(fields: [petId], references: [id])
+
+  @@index([petId])
+  @@map("pet_conditions")
+}
+
+// ─────────────────────────── Medical records ───────────────────────────
+
+model MedicalRecord {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  petId              String                 @db.Uuid
+  clinicId           String?                @db.Uuid
+  doctorId           String?                @db.Uuid
+  consultationId     String?                @db.Uuid
+  authorId           String                 @db.Uuid
+  recordType         MedicalRecordType
+  title              String
+  content            Json
+  occurredAt         DateTime
+  source             DataSource
+  verificationStatus VerificationStatus
+  signedAt           DateTime?
+  signedById         String?                @db.Uuid
+  version            Int                    @default(1)
+  deletedAt          DateTime?
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  pet                Pet                    @relation(fields: [petId], references: [id])
+  clinic             Clinic?                @relation(fields: [clinicId], references: [id])
+  doctor             Doctor?                @relation(fields: [doctorId], references: [id])
+  consultation       Consultation?          @relation(fields: [consultationId], references: [id])
+  versions           MedicalRecordVersion[]
+  amendments         ClinicalAmendment[]
+  documents          MedicalDocument[]
+
+  @@index([petId, occurredAt])
+  @@index([clinicId])
+  @@index([consultationId])
+  @@index([doctorId])
+  @@map("medical_records")
+}
+
+model MedicalRecordVersion {
+  id           String        @id @default(uuid()) @db.Uuid
+  recordId     String        @db.Uuid
+  version      Int
+  title        String
+  content      Json
+  changedById  String        @db.Uuid
+  changeReason String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  record       MedicalRecord @relation(fields: [recordId], references: [id])
+
+  @@unique([recordId, version])
+  @@map("medical_record_versions")
+}
+
+/// Owner → clinic consent grants for a pet's medical history (GAP-11 decision).
+/// scope FULL = complete history; BASIC = profile, allergies, conditions, vaccinations.
+model MedicalRecordAccess {
+  id          String    @id @default(uuid()) @db.Uuid
+  petId       String    @db.Uuid
+  clinicId    String    @db.Uuid
+  scope       String    @default("FULL")
+  grantedById String    @db.Uuid
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  pet         Pet       @relation(fields: [petId], references: [id])
+  clinic      Clinic    @relation(fields: [clinicId], references: [id])
+
+  @@unique([petId, clinicId])
+  @@index([clinicId])
+  @@map("medical_record_access")
+}
+
+model MedicalDocument {
+  id                 String             @id @default(uuid()) @db.Uuid
+  petId              String?            @db.Uuid
+  clinicId           String?            @db.Uuid
+  medicalRecordId    String?            @db.Uuid
+  uploadedById       String             @db.Uuid
+  category           DocumentCategory
+  title              String
+  description        String?
+  currentVersion     Int                @default(1)
+  status             UploadStatus       @default(PENDING_UPLOAD)
+  source             DataSource         @default(OWNER)
+  verificationStatus VerificationStatus @default(OWNER_REPORTED)
+  deletedAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  pet                Pet?               @relation(fields: [petId], references: [id])
+  clinic             Clinic?            @relation(fields: [clinicId], references: [id])
+  medicalRecord      MedicalRecord?     @relation(fields: [medicalRecordId], references: [id])
+  versions           DocumentVersion[]
+  labAttachments     LabAttachment[]
+
+  @@index([petId, createdAt])
+  @@index([clinicId])
+  @@index([medicalRecordId])
+  @@map("medical_documents")
+}
+
+model DocumentVersion {
+  id             String          @id @default(uuid()) @db.Uuid
+  documentId     String          @db.Uuid
+  version        Int
+  storageKey     String          @unique
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  checksumSha256 String?
+  uploadStatus   UploadStatus    @default(PENDING_UPLOAD)
+  scanStatus     ScanStatus      @default(PENDING)
+  rejectReason   String?
+  uploadedById   String          @db.Uuid
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  document       MedicalDocument @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, version])
+  @@map("document_versions")
+}
+
+model Consultation {
+  id                      String                @id @default(uuid()) @db.Uuid
+  appointmentId           String?               @unique @db.Uuid
+  petId                   String                @db.Uuid
+  clinicId                String                @db.Uuid
+  branchId                String?               @db.Uuid
+  doctorId                String                @db.Uuid
+  type                    ConsultationType      @default(IN_PERSON)
+  status                  ConsultationStatus    @default(IN_PROGRESS)
+  chiefComplaint          String?
+  historyOfPresentIllness String?
+  previousHistory         String?
+  physicalExamination     String?
+  clinicalObservations    String?
+  subjective              String?
+  objective               String?
+  assessment              String?
+  plan                    String?
+  treatmentPlan           String?
+  followUpInstructions    String?
+  followUpDate            DateTime?
+  startedAt               DateTime              @default(now())
+  signedAt                DateTime?
+  signedById              String?               @db.Uuid
+  version                 Int                   @default(1)
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  appointment             Appointment?          @relation(fields: [appointmentId], references: [id])
+  pet                     Pet                   @relation(fields: [petId], references: [id])
+  clinic                  Clinic                @relation(fields: [clinicId], references: [id])
+  doctor                  Doctor                @relation(fields: [doctorId], references: [id])
+  observations            ClinicalObservation[]
+  diagnoses               Diagnosis[]
+  treatments              Treatment[]
+  prescriptions           Prescription[]
+  labOrders               LabOrder[]
+  medicalRecords          MedicalRecord[]
+  amendments              ClinicalAmendment[]
+  invoices                Invoice[]
+
+  @@index([clinicId, startedAt])
+  @@index([petId])
+  @@index([doctorId])
+  @@map("consultations")
+}
+
+model ClinicalObservation {
+  id              String       @id @default(uuid()) @db.Uuid
+  consultationId  String       @db.Uuid
+  petId           String       @db.Uuid
+  temperatureC    Decimal?     @db.Decimal(4, 1)
+  heartRateBpm    Int?
+  respiratoryRate Int?
+  weightKg        Decimal?     @db.Decimal(7, 3)
+  notes           String?
+  recordedById    String       @db.Uuid
+  recordedAt      DateTime     @default(now())
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  consultation    Consultation @relation(fields: [consultationId], references: [id])
+
+  @@index([consultationId])
+  @@map("clinical_observations")
+}
+
+model ClinicalAmendment {
+  id              String         @id @default(uuid()) @db.Uuid
+  consultationId  String?        @db.Uuid
+  medicalRecordId String?        @db.Uuid
+  authorId        String         @db.Uuid
+  reason          String
+  previousValue   Json
+  newValue        Json
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  consultation    Consultation?  @relation(fields: [consultationId], references: [id])
+  medicalRecord   MedicalRecord? @relation(fields: [medicalRecordId], references: [id])
+
+  @@index([consultationId])
+  @@index([medicalRecordId])
+  @@map("clinical_amendments")
+}
+
+model Diagnosis {
+  id             String        @id @default(uuid()) @db.Uuid
+  petId          String        @db.Uuid
+  consultationId String?       @db.Uuid
+  clinicId       String        @db.Uuid
+  doctorId       String        @db.Uuid
+  name           String
+  code           String?
+  isDifferential Boolean       @default(false)
+  notes          String?
+  diagnosedAt    DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  pet            Pet           @relation(fields: [petId], references: [id])
+  consultation   Consultation? @relation(fields: [consultationId], references: [id])
+
+  @@index([petId])
+  @@index([consultationId])
+  @@map("diagnoses")
+}
+
+model Treatment {
+  id             String          @id @default(uuid()) @db.Uuid
+  petId          String          @db.Uuid
+  consultationId String?         @db.Uuid
+  clinicId       String          @db.Uuid
+  doctorId       String?         @db.Uuid
+  type           TreatmentType
+  name           String
+  description    String?
+  status         TreatmentStatus @default(PLANNED)
+  startDate      DateTime?
+  endDate        DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  pet            Pet             @relation(fields: [petId], references: [id])
+  consultation   Consultation?   @relation(fields: [consultationId], references: [id])
+
+  @@index([petId])
+  @@index([consultationId])
+  @@map("treatments")
+}
+
+// ─────────────────────────── Veterinary clinics ───────────────────────────
+
+model Clinic {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  slug               String                   @unique
+  name               String
+  legalName          String
+  registrationNumber String?
+  country            String
+  description        String?
+  logoKey            String?
+  coverKey           String?
+  email              String
+  phone              String
+  website            String?
+  currency           String                   @default("USD")
+  licenseInfo        String?
+  responsibleVetName String?
+  facilities         String[]
+  emergencyServices  Boolean                  @default(false)
+  verificationStatus ClinicVerificationStatus @default(PENDING)
+  verifiedAt         DateTime?
+  settings           Json                     @default("{}")
+  policies           String?
+  ratingAverage      Decimal                  @default(0) @db.Decimal(3, 2)
+  ratingCount        Int                      @default(0)
+  isDemo             Boolean                  @default(false)
+  createdById        String                   @db.Uuid
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  closedAt           DateTime?
+
+  branches            ClinicBranch[]
+  departments         ClinicDepartment[]
+  members             ClinicMember[]
+  doctors             Doctor[]
+  services            ClinicService[]
+  holidays            ClinicHoliday[]
+  verificationReviews ClinicVerificationReview[]
+  documents           MedicalDocument[]
+  medicalRecords      MedicalRecord[]
+  recordAccess        MedicalRecordAccess[]
+  appointments        Appointment[]
+  consultations       Consultation[]
+  prescriptions       Prescription[]
+  labOrders           LabOrder[]
+  invoices            Invoice[]
+  inventoryItems      InventoryItem[]
+  pharmacyOrders      PharmacyOrder[]
+  reviews             Review[]
+  conversations       Conversation[]
+  integrationAccounts IntegrationAccount[]
+
+  @@index([country, verificationStatus])
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "clinics_name_trgm")
+  @@map("clinics")
+}
+
+model ClinicVerificationReview {
+  id         String                   @id @default(uuid()) @db.Uuid
+  clinicId   String                   @db.Uuid
+  fromStatus ClinicVerificationStatus
+  toStatus   ClinicVerificationStatus
+  actorId    String                   @db.Uuid
+  notes      String?
+  createdAt  DateTime                 @default(now())
+  updatedAt  DateTime                 @updatedAt
+  clinic     Clinic                   @relation(fields: [clinicId], references: [id])
+
+  @@index([clinicId])
+  @@map("clinic_verification_reviews")
+}
+
+model ClinicBranch {
+  id                 String               @id @default(uuid()) @db.Uuid
+  clinicId           String               @db.Uuid
+  name               String
+  addressLine1       String
+  addressLine2       String?
+  city               String
+  region             String?
+  postalCode         String?
+  country            String
+  latitude           Decimal?             @db.Decimal(9, 6)
+  longitude          Decimal?             @db.Decimal(9, 6)
+  timezone           String
+  phone              String?
+  email              String?
+  isMain             Boolean              @default(false)
+  emergencyAvailable Boolean              @default(false)
+  isActive           Boolean              @default(true)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  clinic             Clinic               @relation(fields: [clinicId], references: [id])
+  openingHours       ClinicOpeningHours[]
+  schedules          DoctorSchedule[]
+  appointments       Appointment[]
+  members            ClinicMember[]
+
+  @@index([clinicId])
+  @@index([country, city])
+  @@map("clinic_branches")
+}
+
+model ClinicDepartment {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicId  String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  clinic    Clinic   @relation(fields: [clinicId], references: [id])
+
+  @@unique([clinicId, name])
+  @@map("clinic_departments")
+}
+
+model ClinicMember {
+  id        String        @id @default(uuid()) @db.Uuid
+  clinicId  String        @db.Uuid
+  userId    String        @db.Uuid
+  /// A member may hold several clinic roles (e.g. CLINIC_ADMIN + VETERINARIAN).
+  roles     RoleCode[]
+  /// null = access to all branches; otherwise restricted to this branch.
+  branchId  String?       @db.Uuid
+  title     String?
+  status    MemberStatus  @default(ACTIVE)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  clinic    Clinic        @relation(fields: [clinicId], references: [id])
+  user      User          @relation(fields: [userId], references: [id])
+  branch    ClinicBranch? @relation(fields: [branchId], references: [id])
+  doctor    Doctor?
+
+  @@unique([clinicId, userId])
+  @@index([userId])
+  @@index([branchId])
+  @@map("clinic_members")
+}
+
+model Doctor {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  clinicId             String                 @db.Uuid
+  memberId             String?                @unique @db.Uuid
+  displayName          String
+  photoKey             String?
+  bio                  String?
+  qualifications       String[]
+  experienceYears      Int?
+  languages            String[]
+  consultationTypes    ConsultationType[]
+  speciesTreated       String[]
+  acceptsOnlineBooking Boolean                @default(true)
+  isActive             Boolean                @default(true)
+  ratingAverage        Decimal                @default(0) @db.Decimal(3, 2)
+  ratingCount          Int                    @default(0)
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  clinic               Clinic                 @relation(fields: [clinicId], references: [id])
+  member               ClinicMember?          @relation(fields: [memberId], references: [id])
+  credentials          DoctorCredential[]
+  specializations      DoctorSpecialization[]
+  schedules            DoctorSchedule[]
+  leaves               DoctorLeave[]
+  appointments         Appointment[]
+  consultations        Consultation[]
+  medicalRecords       MedicalRecord[]
+  prescriptions        Prescription[]
+  labOrders            LabOrder[]
+  reviews              Review[]
+
+  @@index([clinicId, isActive])
+  @@map("doctors")
+}
+
+model DoctorCredential {
+  id               String           @id @default(uuid()) @db.Uuid
+  doctorId         String           @db.Uuid
+  type             String
+  title            String
+  issuingAuthority String?
+  licenseNumber    String?
+  country          String?
+  validUntil       DateTime?        @db.Date
+  documentKey      String?
+  status           CredentialStatus @default(PENDING)
+  reviewedById     String?          @db.Uuid
+  reviewedAt       DateTime?
+  reviewNotes      String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  doctor           Doctor           @relation(fields: [doctorId], references: [id])
+
+  @@index([doctorId])
+  @@map("doctor_credentials")
+}
+
+model DoctorSpecialization {
+  id        String   @id @default(uuid()) @db.Uuid
+  doctorId  String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  doctor    Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, name])
+  @@map("doctor_specializations")
+}
+
+/// Weekly working hours per doctor and branch. Times are "HH:mm" in the branch timezone.
+model DoctorSchedule {
+  id          String       @id @default(uuid()) @db.Uuid
+  doctorId    String       @db.Uuid
+  branchId    String       @db.Uuid
+  dayOfWeek   Int
+  startTime   String
+  endTime     String
+  breakStart  String?
+  breakEnd    String?
+  slotMinutes Int          @default(15)
+  validFrom   DateTime?    @db.Date
+  validTo     DateTime?    @db.Date
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  doctor      Doctor       @relation(fields: [doctorId], references: [id])
+  branch      ClinicBranch @relation(fields: [branchId], references: [id])
+
+  @@index([doctorId, dayOfWeek])
+  @@index([branchId])
+  @@map("doctor_schedules")
+}
+
+model DoctorLeave {
+  id        String   @id @default(uuid()) @db.Uuid
+  doctorId  String   @db.Uuid
+  startAt   DateTime
+  endAt     DateTime
+  reason    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  doctor    Doctor   @relation(fields: [doctorId], references: [id])
+
+  @@index([doctorId, startAt])
+  @@map("doctor_leaves")
+}
+
+model ClinicService {
+  id               String               @id @default(uuid()) @db.Uuid
+  clinicId         String               @db.Uuid
+  name             String
+  category         String
+  description      String?
+  durationMinutes  Int
+  price            Decimal              @db.Decimal(12, 2)
+  supportedSpecies String[]
+  consultationType ConsultationType     @default(IN_PERSON)
+  onlineBookable   Boolean              @default(true)
+  isActive         Boolean              @default(true)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  clinic           Clinic               @relation(fields: [clinicId], references: [id])
+  appointments     AppointmentService[]
+  primaryFor       Appointment[]        @relation("AppointmentPrimaryService")
+  reviews          Review[]
+
+  @@index([clinicId, isActive])
+  @@map("clinic_services")
+}
+
+model ClinicOpeningHours {
+  id        String       @id @default(uuid()) @db.Uuid
+  branchId  String       @db.Uuid
+  dayOfWeek Int
+  opensAt   String?
+  closesAt  String?
+  isClosed  Boolean      @default(false)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  branch    ClinicBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, dayOfWeek])
+  @@map("clinic_opening_hours")
+}
+
+model ClinicHoliday {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicId  String   @db.Uuid
+  branchId  String?  @db.Uuid
+  date      DateTime @db.Date
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  clinic    Clinic   @relation(fields: [clinicId], references: [id])
+
+  @@index([clinicId, date])
+  @@map("clinic_holidays")
+}
+
+// ─────────────────────────── Appointments ───────────────────────────
+
+/// Slot exclusivity is enforced by a PostgreSQL EXCLUDE constraint (see migration
+/// "appointment_constraints"): no two active appointments for the same doctor or pet overlap.
+/// DRAFT rows are temporary reservations (holdExpiresAt) and are released by the worker.
+model Appointment {
+  id                  String                     @id @default(uuid()) @db.Uuid
+  reference           String                     @unique
+  petId               String                     @db.Uuid
+  bookedById          String                     @db.Uuid
+  clinicId            String                     @db.Uuid
+  branchId            String                     @db.Uuid
+  doctorId            String                     @db.Uuid
+  serviceId           String?                    @db.Uuid
+  type                ConsultationType           @default(IN_PERSON)
+  startAt             DateTime
+  endAt               DateTime
+  status              AppointmentStatus
+  source              AppointmentSource          @default(ONLINE)
+  reason              String?
+  ownerNotes          String?
+  videoUrl            String?
+  holdExpiresAt       DateTime?
+  cancellationReason  String?
+  cancelledById       String?                    @db.Uuid
+  confirmedAt         DateTime?
+  checkedInAt         DateTime?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  rescheduledFromId   String?                    @db.Uuid
+  proposedStartAt     DateTime?
+  /// Documents the owner attached to the booking (visible to this clinic even without full-history consent).
+  attachedDocumentIds String[]                   @db.Uuid
+  lateCancellation    Boolean                    @default(false)
+  version             Int                        @default(1)
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  pet                 Pet                        @relation(fields: [petId], references: [id])
+  bookedBy            User                       @relation("AppointmentBookedBy", fields: [bookedById], references: [id])
+  clinic              Clinic                     @relation(fields: [clinicId], references: [id])
+  branch              ClinicBranch               @relation(fields: [branchId], references: [id])
+  doctor              Doctor                     @relation(fields: [doctorId], references: [id])
+  service             ClinicService?             @relation("AppointmentPrimaryService", fields: [serviceId], references: [id])
+  services            AppointmentService[]
+  statusHistory       AppointmentStatusHistory[]
+  notes               AppointmentNote[]
+  consultation        Consultation?
+  invoices            Invoice[]
+  review              Review?
+
+  @@index([clinicId, startAt])
+  @@index([doctorId, startAt])
+  @@index([petId, startAt])
+  @@index([bookedById])
+  @@index([status, holdExpiresAt])
+  @@index([branchId])
+  @@index([serviceId])
+  @@map("appointments")
+}
+
+model AppointmentService {
+  id            String        @id @default(uuid()) @db.Uuid
+  appointmentId String        @db.Uuid
+  serviceId     String        @db.Uuid
+  price         Decimal       @db.Decimal(12, 2)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  appointment   Appointment   @relation(fields: [appointmentId], references: [id])
+  service       ClinicService @relation(fields: [serviceId], references: [id])
+
+  @@unique([appointmentId, serviceId])
+  @@map("appointment_services")
+}
+
+model AppointmentStatusHistory {
+  id            String             @id @default(uuid()) @db.Uuid
+  appointmentId String             @db.Uuid
+  fromStatus    AppointmentStatus?
+  toStatus      AppointmentStatus
+  changedById   String?            @db.Uuid
+  reason        String?
+  metadata      Json?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  appointment   Appointment        @relation(fields: [appointmentId], references: [id])
+
+  @@index([appointmentId, createdAt])
+  @@map("appointment_status_history")
+}
+
+model AppointmentNote {
+  id            String      @id @default(uuid()) @db.Uuid
+  appointmentId String      @db.Uuid
+  authorId      String      @db.Uuid
+  content       String
+  isInternal    Boolean     @default(true)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  appointment   Appointment @relation(fields: [appointmentId], references: [id])
+
+  @@index([appointmentId])
+  @@map("appointment_notes")
+}
+
+// ─────────────────────── Medication & prescriptions ───────────────────────
+
+model MedicationCatalog {
+  id               String             @id @default(uuid()) @db.Uuid
+  name             String
+  activeIngredient String
+  form             String?
+  strengths        String[]
+  species          String[]
+  source           String?
+  sourceUpdatedAt  DateTime?
+  isActive         Boolean            @default(true)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  items            PrescriptionItem[]
+  inventoryItems   InventoryItem[]
+
+  @@unique([name, activeIngredient])
+  @@map("medication_catalog")
+}
+
+model Prescription {
+  id                String             @id @default(uuid()) @db.Uuid
+  petId             String             @db.Uuid
+  clinicId          String?            @db.Uuid
+  consultationId    String?            @db.Uuid
+  doctorId          String?            @db.Uuid
+  prescribedById    String             @db.Uuid
+  prescriberName    String?
+  source            DataSource         @default(CLINIC)
+  status            PrescriptionStatus @default(ACTIVE)
+  issuedAt          DateTime           @default(now())
+  discontinuedAt    DateTime?
+  discontinueReason String?
+  notes             String?
+  version           Int                @default(1)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  pet               Pet                @relation(fields: [petId], references: [id])
+  clinic            Clinic?            @relation(fields: [clinicId], references: [id])
+  consultation      Consultation?      @relation(fields: [consultationId], references: [id])
+  doctor            Doctor?            @relation(fields: [doctorId], references: [id])
+  items             PrescriptionItem[]
+  changes           MedicationChange[]
+  pharmacyOrders    PharmacyOrder[]
+
+  @@index([petId, status])
+  @@index([clinicId])
+  @@index([consultationId])
+  @@index([doctorId])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id               String               @id @default(uuid()) @db.Uuid
+  prescriptionId   String               @db.Uuid
+  medicationId     String?              @db.Uuid
+  medicationName   String
+  activeIngredient String?
+  strength         String?
+  dosage           String
+  route            String
+  frequency        String
+  timesOfDay       String[]
+  intervalDays     Int                  @default(1)
+  durationDays     Int?
+  startDate        DateTime             @db.Date
+  endDate          DateTime?            @db.Date
+  quantity         String?
+  instructions     String?
+  refillsAllowed   Int                  @default(0)
+  refillsUsed      Int                  @default(0)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  prescription     Prescription         @relation(fields: [prescriptionId], references: [id])
+  medication       MedicationCatalog?   @relation(fields: [medicationId], references: [id])
+  schedules        MedicationSchedule[]
+
+  @@index([prescriptionId])
+  @@map("prescription_items")
+}
+
+model MedicationSchedule {
+  id                 String           @id @default(uuid()) @db.Uuid
+  prescriptionItemId String           @db.Uuid
+  petId              String           @db.Uuid
+  timezone           String
+  timesOfDay         String[]
+  intervalDays       Int              @default(1)
+  startDate          DateTime         @db.Date
+  endDate            DateTime?        @db.Date
+  status             ScheduleStatus   @default(ACTIVE)
+  version            Int              @default(1)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  item               PrescriptionItem @relation(fields: [prescriptionItemId], references: [id])
+  pet                Pet              @relation(fields: [petId], references: [id])
+  logs               MedicationLog[]
+
+  @@index([petId, status])
+  @@index([prescriptionItemId])
+  @@map("medication_schedules")
+}
+
+model MedicationLog {
+  id             String             @id @default(uuid()) @db.Uuid
+  scheduleId     String             @db.Uuid
+  petId          String             @db.Uuid
+  scheduledFor   DateTime
+  status         DoseStatus
+  administeredAt DateTime?
+  loggedById     String             @db.Uuid
+  notes          String?
+  sideEffects    String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  schedule       MedicationSchedule @relation(fields: [scheduleId], references: [id])
+  pet            Pet                @relation(fields: [petId], references: [id])
+
+  @@unique([scheduleId, scheduledFor])
+  @@index([petId, scheduledFor])
+  @@map("medication_logs")
+}
+
+model MedicationChange {
+  id             String               @id @default(uuid()) @db.Uuid
+  prescriptionId String               @db.Uuid
+  changeType     MedicationChangeType
+  changedById    String               @db.Uuid
+  before         Json?
+  after          Json?
+  reason         String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  prescription   Prescription         @relation(fields: [prescriptionId], references: [id])
+
+  @@index([prescriptionId])
+  @@map("medication_changes")
+}
+
+// ─────────────────────────── Vaccinations ───────────────────────────
+
+model VaccineCatalog {
+  id              String        @id @default(uuid()) @db.Uuid
+  name            String        @unique
+  speciesCodes    String[]
+  targetDiseases  String[]
+  source          String?
+  sourceUpdatedAt DateTime?
+  isActive        Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  vaccinations    Vaccination[]
+
+  @@map("vaccine_catalog")
+}
+
+model Vaccination {
+  id                 String             @id @default(uuid()) @db.Uuid
+  petId              String             @db.Uuid
+  vaccineId          String?            @db.Uuid
+  vaccineName        String
+  administeredAt     DateTime           @db.Date
+  nextDueAt          DateTime?          @db.Date
+  manufacturer       String?
+  batchNumber        String?
+  doctorId           String?            @db.Uuid
+  administeredByName String?
+  clinicId           String?            @db.Uuid
+  clinicName         String?
+  documentId         String?            @db.Uuid
+  notes              String?
+  source             DataSource         @default(OWNER)
+  verificationStatus VerificationStatus @default(OWNER_REPORTED)
+  recordedById       String             @db.Uuid
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  pet                Pet                @relation(fields: [petId], references: [id])
+  vaccine            VaccineCatalog?    @relation(fields: [vaccineId], references: [id])
+
+  @@index([petId, nextDueAt])
+  @@map("vaccinations")
+}
+
+// ─────────────────────────── Laboratory ───────────────────────────
+
+model LabOrder {
+  id             String                  @id @default(uuid()) @db.Uuid
+  petId          String                  @db.Uuid
+  clinicId       String                  @db.Uuid
+  consultationId String?                 @db.Uuid
+  doctorId       String                  @db.Uuid
+  orderedById    String                  @db.Uuid
+  assignedToId   String?                 @db.Uuid
+  priority       LabPriority             @default(ROUTINE)
+  laboratory     String?
+  status         LabOrderStatus          @default(REQUESTED)
+  requestedAt    DateTime                @default(now())
+  scheduledAt    DateTime?
+  notes          String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  pet            Pet                     @relation(fields: [petId], references: [id])
+  clinic         Clinic                  @relation(fields: [clinicId], references: [id])
+  consultation   Consultation?           @relation(fields: [consultationId], references: [id])
+  doctor         Doctor                  @relation(fields: [doctorId], references: [id])
+  items          LabOrderItem[]
+  results        LabResult[]
+  statusHistory  LabOrderStatusHistory[]
+
+  @@index([clinicId, status])
+  @@index([petId])
+  @@index([consultationId])
+  @@index([doctorId])
+  @@map("lab_orders")
+}
+
+model LabOrderStatusHistory {
+  id          String          @id @default(uuid()) @db.Uuid
+  orderId     String          @db.Uuid
+  fromStatus  LabOrderStatus?
+  toStatus    LabOrderStatus
+  changedById String          @db.Uuid
+  note        String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  order       LabOrder        @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@map("lab_order_status_history")
+}
+
+model LabOrderItem {
+  id        String      @id @default(uuid()) @db.Uuid
+  orderId   String      @db.Uuid
+  testType  LabTestType
+  testName  String
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  order     LabOrder    @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@map("lab_order_items")
+}
+
+model LabResult {
+  id                String           @id @default(uuid()) @db.Uuid
+  orderId           String?          @db.Uuid
+  petId             String           @db.Uuid
+  clinicId          String?          @db.Uuid
+  resultDate        DateTime
+  laboratory        String?
+  summary           String?
+  vetComments       String?
+  reviewedById      String?          @db.Uuid
+  reviewedAt        DateTime?
+  version           Int              @default(1)
+  supersedesId      String?          @db.Uuid
+  source            DataSource       @default(CLINIC)
+  releasedToOwnerAt DateTime?
+  enteredById       String           @db.Uuid
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  order             LabOrder?        @relation(fields: [orderId], references: [id])
+  pet               Pet              @relation(fields: [petId], references: [id])
+  values            LabResultValue[]
+  attachments       LabAttachment[]
+
+  @@index([petId, resultDate])
+  @@index([orderId])
+  @@map("lab_results")
+}
+
+model LabResultValue {
+  id              String    @id @default(uuid()) @db.Uuid
+  resultId        String    @db.Uuid
+  analyte         String
+  value           String
+  numericValue    Decimal?  @db.Decimal(14, 4)
+  unit            String?
+  referenceLow    Decimal?  @db.Decimal(14, 4)
+  referenceHigh   Decimal?  @db.Decimal(14, 4)
+  referenceText   String?
+  referenceSource String?
+  flag            LabFlag   @default(NORMAL)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  result          LabResult @relation(fields: [resultId], references: [id])
+
+  @@index([resultId])
+  @@map("lab_result_values")
+}
+
+model LabAttachment {
+  id         String          @id @default(uuid()) @db.Uuid
+  resultId   String          @db.Uuid
+  documentId String          @db.Uuid
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  result     LabResult       @relation(fields: [resultId], references: [id])
+  document   MedicalDocument @relation(fields: [documentId], references: [id])
+
+  @@unique([resultId, documentId])
+  @@index([documentId])
+  @@map("lab_attachments")
+}
+
+// ─────────────────────── Nutrition & lifestyle ───────────────────────
+
+model FoodCatalog {
+  id        String        @id @default(uuid()) @db.Uuid
+  name      String
+  brand     String?
+  type      FoodType
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  plans     FeedingPlan[]
+
+  @@unique([name, brand])
+  @@map("food_catalog")
+}
+
+model FeedingPlan {
+  id               String       @id @default(uuid()) @db.Uuid
+  petId            String       @db.Uuid
+  foodId           String?      @db.Uuid
+  foodName         String
+  foodType         FoodType
+  portionAmount    Decimal      @db.Decimal(8, 2)
+  portionUnit      String
+  timesOfDay       String[]
+  notes            String?
+  remindersEnabled Boolean      @default(false)
+  active           Boolean      @default(true)
+  createdById      String       @db.Uuid
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  pet              Pet          @relation(fields: [petId], references: [id])
+  food             FoodCatalog? @relation(fields: [foodId], references: [id])
+  logs             FeedingLog[]
+
+  @@index([petId, active])
+  @@map("feeding_plans")
+}
+
+model FeedingLog {
+  id         String           @id @default(uuid()) @db.Uuid
+  petId      String           @db.Uuid
+  planId     String?          @db.Uuid
+  fedAt      DateTime
+  foodName   String
+  amount     Decimal?         @db.Decimal(8, 2)
+  unit       String?
+  consumed   ConsumptionLevel @default(ALL)
+  notes      String?
+  loggedById String           @db.Uuid
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  pet        Pet              @relation(fields: [petId], references: [id])
+  plan       FeedingPlan?     @relation(fields: [planId], references: [id])
+
+  @@index([petId, fedAt])
+  @@index([planId])
+  @@map("feeding_logs")
+}
+
+model NutritionLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  petId       String   @db.Uuid
+  date        DateTime
+  kind        String
+  description String
+  loggedById  String   @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  pet         Pet      @relation(fields: [petId], references: [id])
+
+  @@index([petId, date])
+  @@map("nutrition_logs")
+}
+
+model WeightLog {
+  id           String     @id @default(uuid()) @db.Uuid
+  petId        String     @db.Uuid
+  weightKg     Decimal    @db.Decimal(7, 3)
+  heightCm     Decimal?   @db.Decimal(6, 2)
+  measuredAt   DateTime
+  source       DataSource @default(OWNER)
+  notes        String?
+  vetNotes     String?
+  recordedById String     @db.Uuid
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  pet          Pet        @relation(fields: [petId], references: [id])
+
+  @@index([petId, measuredAt])
+  @@map("weight_logs")
+}
+
+model ActivityLog {
+  id              String       @id @default(uuid()) @db.Uuid
+  petId           String       @db.Uuid
+  type            ActivityType
+  startedAt       DateTime
+  durationMinutes Int
+  distanceKm      Decimal?     @db.Decimal(7, 2)
+  notes           String?
+  loggedById      String       @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  pet             Pet          @relation(fields: [petId], references: [id])
+
+  @@index([petId, startedAt])
+  @@map("activity_logs")
+}
+
+model GroomingLog {
+  id          String       @id @default(uuid()) @db.Uuid
+  petId       String       @db.Uuid
+  type        GroomingType
+  performedAt DateTime
+  performedBy String?
+  notes       String?
+  nextDueAt   DateTime?
+  loggedById  String       @db.Uuid
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  pet         Pet          @relation(fields: [petId], references: [id])
+
+  @@index([petId, performedAt])
+  @@map("grooming_logs")
+}
+
+model DentalLog {
+  id          String     @id @default(uuid()) @db.Uuid
+  petId       String     @db.Uuid
+  type        DentalType
+  performedAt DateTime
+  notes       String?
+  nextDueAt   DateTime?
+  loggedById  String     @db.Uuid
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  pet         Pet        @relation(fields: [petId], references: [id])
+
+  @@index([petId, performedAt])
+  @@map("dental_logs")
+}
+
+// ─────────────────────────── Clinic operations ───────────────────────────
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  clinicId       String        @db.Uuid
+  branchId       String?       @db.Uuid
+  number         String
+  petId          String?       @db.Uuid
+  ownerId        String?       @db.Uuid
+  appointmentId  String?       @db.Uuid
+  consultationId String?       @db.Uuid
+  status         InvoiceStatus @default(DRAFT)
+  currency       String
+  subtotal       Decimal       @default(0) @db.Decimal(12, 2)
+  discountTotal  Decimal       @default(0) @db.Decimal(12, 2)
+  taxTotal       Decimal       @default(0) @db.Decimal(12, 2)
+  total          Decimal       @default(0) @db.Decimal(12, 2)
+  amountPaid     Decimal       @default(0) @db.Decimal(12, 2)
+  amountRefunded Decimal       @default(0) @db.Decimal(12, 2)
+  notes          String?
+  issuedAt       DateTime?
+  dueAt          DateTime?
+  createdById    String        @db.Uuid
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  clinic         Clinic        @relation(fields: [clinicId], references: [id])
+  pet            Pet?          @relation(fields: [petId], references: [id])
+  appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
+  consultation   Consultation? @relation(fields: [consultationId], references: [id])
+  items          InvoiceItem[]
+  payments       Payment[]
+
+  @@unique([clinicId, number])
+  @@index([clinicId, status])
+  @@index([ownerId])
+  @@index([appointmentId])
+  @@index([consultationId])
+  @@index([petId])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id              String          @id @default(uuid()) @db.Uuid
+  invoiceId       String          @db.Uuid
+  type            InvoiceItemType
+  description     String
+  quantity        Decimal         @db.Decimal(10, 2)
+  unitPrice       Decimal         @db.Decimal(12, 2)
+  discountAmount  Decimal         @default(0) @db.Decimal(12, 2)
+  taxRatePercent  Decimal         @default(0) @db.Decimal(5, 2)
+  lineTotal       Decimal         @db.Decimal(12, 2)
+  inventoryItemId String?         @db.Uuid
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  invoice         Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id             String               @id @default(uuid()) @db.Uuid
+  invoiceId      String               @db.Uuid
+  clinicId       String               @db.Uuid
+  amount         Decimal              @db.Decimal(12, 2)
+  currency       String
+  method         PaymentMethod
+  provider       String?
+  providerRef    String?
+  status         PaymentStatus        @default(PENDING)
+  paidAt         DateTime?
+  recordedById   String?              @db.Uuid
+  idempotencyKey String?              @unique
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  invoice        Invoice              @relation(fields: [invoiceId], references: [id])
+  refunds        Refund[]
+  transactions   PaymentTransaction[]
+
+  @@index([invoiceId])
+  @@index([provider, providerRef])
+  @@map("payments")
+}
+
+model Refund {
+  id          String       @id @default(uuid()) @db.Uuid
+  paymentId   String       @db.Uuid
+  amount      Decimal      @db.Decimal(12, 2)
+  reason      String
+  status      RefundStatus @default(PENDING)
+  providerRef String?
+  createdById String       @db.Uuid
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  payment     Payment      @relation(fields: [paymentId], references: [id])
+
+  @@map("refunds")
+}
+
+model PaymentTransaction {
+  id          String   @id @default(uuid()) @db.Uuid
+  paymentId   String?  @db.Uuid
+  provider    String
+  type        String
+  providerRef String?
+  amount      Decimal? @db.Decimal(12, 2)
+  status      String
+  raw         Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  payment     Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([provider, providerRef])
+  @@map("payment_transactions")
+}
+
+model InventoryItem {
+  id             String              @id @default(uuid()) @db.Uuid
+  clinicId       String              @db.Uuid
+  branchId       String?             @db.Uuid
+  sku            String
+  name           String
+  category       InventoryCategory
+  unit           String
+  reorderLevel   Int                 @default(0)
+  unitCost       Decimal?            @db.Decimal(12, 2)
+  unitPrice      Decimal?            @db.Decimal(12, 2)
+  medicationId   String?             @db.Uuid
+  quantityOnHand Int                 @default(0)
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  clinic         Clinic              @relation(fields: [clinicId], references: [id])
+  medication     MedicationCatalog?  @relation(fields: [medicationId], references: [id])
+  batches        InventoryBatch[]
+  movements      InventoryMovement[]
+  pharmacyOrders PharmacyOrder[]
+
+  @@unique([clinicId, sku])
+  @@map("inventory_items")
+}
+
+model InventoryBatch {
+  id         String              @id @default(uuid()) @db.Uuid
+  itemId     String              @db.Uuid
+  lotNumber  String
+  expiryDate DateTime?           @db.Date
+  quantity   Int
+  receivedAt DateTime            @default(now())
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  item       InventoryItem       @relation(fields: [itemId], references: [id])
+  movements  InventoryMovement[]
+
+  @@unique([itemId, lotNumber])
+  @@map("inventory_batches")
+}
+
+model InventoryMovement {
+  id            String                @id @default(uuid()) @db.Uuid
+  itemId        String                @db.Uuid
+  batchId       String?               @db.Uuid
+  type          InventoryMovementType
+  quantity      Int
+  reason        String?
+  referenceType String?
+  referenceId   String?               @db.Uuid
+  createdById   String                @db.Uuid
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  item          InventoryItem         @relation(fields: [itemId], references: [id])
+  batch         InventoryBatch?       @relation(fields: [batchId], references: [id])
+
+  @@index([itemId, createdAt])
+  @@index([batchId])
+  @@map("inventory_movements")
+}
+
+model PharmacyOrder {
+  id                 String              @id @default(uuid()) @db.Uuid
+  clinicId           String              @db.Uuid
+  prescriptionId     String              @db.Uuid
+  prescriptionItemId String?             @db.Uuid
+  inventoryItemId    String?             @db.Uuid
+  quantity           Int
+  status             PharmacyOrderStatus @default(PENDING)
+  dispensedById      String?             @db.Uuid
+  dispensedAt        DateTime?
+  invoiceItemId      String?             @db.Uuid
+  notes              String?
+  createdById        String              @db.Uuid
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  clinic             Clinic              @relation(fields: [clinicId], references: [id])
+  prescription       Prescription        @relation(fields: [prescriptionId], references: [id])
+  inventoryItem      InventoryItem?      @relation(fields: [inventoryItemId], references: [id])
+
+  @@index([clinicId, status])
+  @@index([inventoryItemId])
+  @@index([prescriptionId])
+  @@map("pharmacy_orders")
+}
+
+// ─────────────────────────── Communication ───────────────────────────
+
+model Conversation {
+  id            String               @id @default(uuid()) @db.Uuid
+  clinicId      String               @db.Uuid
+  ownerId       String               @db.Uuid
+  petId         String?              @db.Uuid
+  subject       String
+  status        ConversationStatus   @default(OPEN)
+  lastMessageAt DateTime             @default(now())
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  clinic        Clinic               @relation(fields: [clinicId], references: [id])
+  pet           Pet?                 @relation(fields: [petId], references: [id])
+  members       ConversationMember[]
+  messages      Message[]
+
+  @@index([clinicId, lastMessageAt])
+  @@index([ownerId, lastMessageAt])
+  @@index([petId])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @db.Uuid
+  userId         String       @db.Uuid
+  lastReadAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  user           User         @relation(fields: [userId], references: [id])
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @db.Uuid
+  senderId       String       @db.Uuid
+  body           String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  sender         User         @relation(fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@map("messages")
+}
+
+model Notification {
+  id         String                 @id @default(uuid()) @db.Uuid
+  userId     String                 @db.Uuid
+  category   NotificationCategory
+  title      String
+  body       String
+  link       String?
+  data       Json?
+  dedupeKey  String                 @unique
+  readAt     DateTime?
+  createdAt  DateTime               @default(now())
+  updatedAt  DateTime               @updatedAt
+  user       User                   @relation(fields: [userId], references: [id])
+  deliveries NotificationDelivery[]
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String               @db.Uuid
+  category        NotificationCategory
+  inApp           Boolean              @default(true)
+  email           Boolean              @default(true)
+  push            Boolean              @default(false)
+  sms             Boolean              @default(false)
+  whatsapp        Boolean              @default(false)
+  leadTimeMinutes Int?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  user            User                 @relation(fields: [userId], references: [id])
+
+  @@unique([userId, category])
+  @@map("notification_preferences")
+}
+
+model NotificationDelivery {
+  id             String              @id @default(uuid()) @db.Uuid
+  notificationId String              @db.Uuid
+  channel        NotificationChannel
+  status         DeliveryStatus      @default(QUEUED)
+  attempts       Int                 @default(0)
+  lastError      String?
+  providerRef    String?
+  scheduledFor   DateTime            @default(now())
+  sentAt         DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  notification   Notification        @relation(fields: [notificationId], references: [id])
+
+  @@unique([notificationId, channel])
+  @@index([status])
+  @@map("notification_deliveries")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+/// Single polymorphic reminder table (GAP-36): covers appointment, vaccination,
+/// medication, follow-up, grooming, dental and feeding reminders. Each reminder
+/// references its source event and the source version it was computed from.
+model Reminder {
+  id            String         @id @default(uuid()) @db.Uuid
+  petId         String?        @db.Uuid
+  sourceType    ReminderSource
+  sourceId      String         @db.Uuid
+  sourceVersion Int            @default(1)
+  kind          String
+  scheduledFor  DateTime
+  status        ReminderStatus @default(SCHEDULED)
+  dedupeKey     String         @unique
+  payload       Json?
+  sentAt        DateTime?
+  cancelledAt   DateTime?
+  lastError     String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  pet           Pet?           @relation(fields: [petId], references: [id])
+
+  @@index([sourceType, sourceId, status])
+  @@index([status, scheduledFor])
+  @@index([petId])
+  @@map("reminders")
+}
+
+/// Transactional outbox: domain events written in the same transaction as the change.
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  type          String
+  aggregateType String
+  aggregateId   String
+  payload       Json
+  processedAt   DateTime?
+  attempts      Int       @default(0)
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([processedAt, createdAt])
+  @@map("outbox_events")
+}
+
+// ─────────────────────────── Subscriptions ───────────────────────────
+
+model SubscriptionPlan {
+  id                     String         @id @default(uuid()) @db.Uuid
+  code                   String         @unique
+  name                   String
+  audience               PlanAudience
+  description            String
+  priceMonthly           Decimal        @db.Decimal(10, 2)
+  priceYearly            Decimal        @db.Decimal(10, 2)
+  currency               String         @default("USD")
+  entitlements           Json
+  features               String[]
+  isActive               Boolean        @default(true)
+  sortOrder              Int            @default(0)
+  providerPriceMonthlyId String?
+  providerPriceYearlyId  String?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  subscriptions          Subscription[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                     String                @id @default(uuid()) @db.Uuid
+  planId                 String                @db.Uuid
+  userId                 String?               @db.Uuid
+  clinicId               String?               @db.Uuid
+  status                 SubscriptionStatus
+  interval               String                @default("month")
+  currentPeriodStart     DateTime
+  currentPeriodEnd       DateTime
+  cancelAtPeriodEnd      Boolean               @default(false)
+  cancelledAt            DateTime?
+  provider               String?
+  providerSubscriptionId String?               @unique
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  plan                   SubscriptionPlan      @relation(fields: [planId], references: [id])
+  invoices               SubscriptionInvoice[]
+  events                 SubscriptionEvent[]
+
+  @@index([userId])
+  @@index([clinicId])
+  @@index([planId])
+  @@map("subscriptions")
+}
+
+model SubscriptionInvoice {
+  id             String       @id @default(uuid()) @db.Uuid
+  subscriptionId String       @db.Uuid
+  amount         Decimal      @db.Decimal(10, 2)
+  currency       String
+  status         String
+  periodStart    DateTime
+  periodEnd      DateTime
+  providerRef    String?      @unique
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@map("subscription_invoices")
+}
+
+model SubscriptionEvent {
+  id             String       @id @default(uuid()) @db.Uuid
+  subscriptionId String       @db.Uuid
+  type           String
+  data           Json?
+  actorId        String?      @db.Uuid
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@index([subscriptionId])
+  @@map("subscription_events")
+}
+
+// ─────────────────────────── Administration ───────────────────────────
+
+model Review {
+  id                    String         @id @default(uuid()) @db.Uuid
+  authorId              String         @db.Uuid
+  clinicId              String         @db.Uuid
+  doctorId              String?        @db.Uuid
+  serviceId             String?        @db.Uuid
+  appointmentId         String?        @unique @db.Uuid
+  rating                Int
+  title                 String?
+  body                  String
+  status                ReviewStatus   @default(PUBLISHED)
+  isVerifiedAppointment Boolean        @default(false)
+  clinicResponse        String?
+  clinicRespondedAt     DateTime?
+  moderatedById         String?        @db.Uuid
+  moderationNote        String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+  author                User           @relation(fields: [authorId], references: [id])
+  clinic                Clinic         @relation(fields: [clinicId], references: [id])
+  doctor                Doctor?        @relation(fields: [doctorId], references: [id])
+  service               ClinicService? @relation(fields: [serviceId], references: [id])
+  appointment           Appointment?   @relation(fields: [appointmentId], references: [id])
+  reports               ReviewReport[]
+
+  @@index([clinicId, status, createdAt])
+  @@index([authorId])
+  @@index([doctorId])
+  @@map("reviews")
+}
+
+model ReviewReport {
+  id           String       @id @default(uuid()) @db.Uuid
+  reviewId     String       @db.Uuid
+  reporterId   String       @db.Uuid
+  reason       String
+  status       ReportStatus @default(OPEN)
+  resolvedById String?      @db.Uuid
+  resolution   String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  review       Review       @relation(fields: [reviewId], references: [id])
+
+  @@unique([reviewId, reporterId])
+  @@map("review_reports")
+}
+
+model SupportTicket {
+  id           String                 @id @default(uuid()) @db.Uuid
+  requesterId  String                 @db.Uuid
+  subject      String
+  category     String
+  status       TicketStatus           @default(OPEN)
+  priority     TicketPriority         @default(NORMAL)
+  assignedToId String?                @db.Uuid
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  requester    User                   @relation("TicketRequester", fields: [requesterId], references: [id])
+  messages     SupportTicketMessage[]
+
+  @@index([status, createdAt])
+  @@index([requesterId])
+  @@map("support_tickets")
+}
+
+model SupportTicketMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  ticketId  String        @db.Uuid
+  authorId  String        @db.Uuid
+  body      String
+  isStaff   Boolean       @default(false)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id])
+
+  @@index([ticketId])
+  @@map("support_ticket_messages")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String
+  entityType String
+  entityId   String?
+  clinicId   String?  @db.Uuid
+  ipAddress  String?
+  userAgent  String?
+  requestId  String?
+  before     Json?
+  after      Json?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([clinicId, createdAt])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model FeatureFlag {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique
+  description String
+  enabled     Boolean  @default(false)
+  rules       Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("feature_flags")
+}
+
+model IntegrationAccount {
+  id                String   @id @default(uuid()) @db.Uuid
+  clinicId          String?  @db.Uuid
+  provider          String
+  status            String
+  externalAccountId String?
+  config            Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  clinic            Clinic?  @relation(fields: [clinicId], references: [id])
+
+  @@unique([clinicId, provider])
+  @@map("integration_accounts")
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  provider    String
+  eventId     String
+  type        String
+  payload     Json
+  status      String    @default("RECEIVED")
+  error       String?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([provider, eventId])
+  @@map("webhook_events")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid()) @db.Uuid
+  key            String
+  userId         String   @db.Uuid
+  scope          String
+  requestHash    String
+  responseStatus Int?
+  responseBody   Json?
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userId, scope, key])
+  @@map("idempotency_keys")
+}
+
+model ContentArticle {
+  id              String        @id @default(uuid()) @db.Uuid
+  type            ContentType
+  slug            String        @unique
+  title           String
+  excerpt         String
+  body            String
+  category        String?
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  authorId        String        @db.Uuid
+  source          String?
+  sourceUpdatedAt DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([type, status, publishedAt])
+  @@map("content_articles")
+}
+
+model AiConversation {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @db.Uuid
+  petId       String?     @db.Uuid
+  title       String
+  retainUntil DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  user        User        @relation(fields: [userId], references: [id])
+  messages    AiMessage[]
+
+  @@index([userId, updatedAt])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String         @id @default(uuid()) @db.Uuid
+  conversationId String         @db.Uuid
+  role           String
+  content        String
+  escalation     Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("ai_messages")
+}
+
+enum OutboundEmailStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+/// Transactional email outbox. The message (which can contain verification/reset links) is stored encrypted
+/// here and only an id is placed on the queue, so Redis never holds secrets. The body is wiped after delivery
+/// or permanent failure.
+model OutboundEmail {
+  id         String              @id @default(uuid()) @db.Uuid
+  payloadEnc String?
+  status     OutboundEmailStatus @default(QUEUED)
+  attempts   Int                 @default(0)
+  lastError  String?
+  sentAt     DateTime?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  @@index([status, createdAt])
+  @@map("outbound_emails")
+}
+
+/// Account exports and medical passport exports (generated asynchronously).
+model DataExport {
+  id          String       @id @default(uuid()) @db.Uuid
+  userId      String       @db.Uuid
+  petId       String?      @db.Uuid
+  kind        String
+  format      String
+  status      ExportStatus @default(QUEUED)
+  storageKey  String?
+  error       String?
+  completedAt DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  user        User         @relation(fields: [userId], references: [id])
+  pet         Pet?         @relation(fields: [petId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([petId])
+  @@map("data_exports")
+}

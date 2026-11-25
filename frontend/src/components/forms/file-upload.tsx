@@ -1,0 +1,88 @@
+'use client';
+import { useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, FileUp, Loader2, XCircle } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { api, errorMessage, sha256Hex, uploadToSignedUrl } from '@/lib/api';
+import { bytes } from '@/lib/format';
+import { cn } from '@/lib/utils';
+
+const ACCEPT = 'application/pdf,image/png,image/jpeg,image/webp,image/gif,image/heic';
+const MAX = 25 * 1024 * 1024;
+
+type Phase = 'idle' | 'hashing' | 'uploading' | 'verifying' | 'done' | 'error';
+interface InitResponse { document: { id: string }; version: number; upload: { method: 'PUT'; url: string; headers: Record<string, string> } }
+interface StatusResponse { uploadStatus: string; rejectReason: string | null }
+
+/**
+ * Reliable document upload (Part 3.2 / 29): client-side SHA-256, signed-URL upload with progress,
+ * server-side integrity verification, and an explicit result. Never fails silently.
+ */
+export function DocumentUpload({ initPath, completePath, meta, onUploaded, invalidate, label = 'Upload document', clinicMode = false }: {
+  initPath: string;
+  completePath?: (documentId: string, version: number) => string;
+  meta: Record<string, unknown>;
+  onUploaded?: (documentId: string) => void;
+  invalidate?: readonly unknown[][];
+  label?: string;
+  clinicMode?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const qc = useQueryClient();
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [progress, setProgress] = useState(0);
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function start(f: File) {
+    setFile(f); setError(null); setProgress(0);
+    if (f.size > MAX) { setPhase('error'); setError(`Files can be up to ${bytes(MAX)}.`); return; }
+    if (!ACCEPT.split(',').includes(f.type)) { setPhase('error'); setError('Allowed: PDF, PNG, JPEG, WebP, GIF or HEIC.'); return; }
+    try {
+      setPhase('hashing');
+      const checksumSha256 = await sha256Hex(f);
+      const init = await api.post<InitResponse>(initPath, { ...meta, fileName: f.name, mimeType: f.type, sizeBytes: f.size, checksumSha256 }, { clinic: clinicMode });
+      setPhase('uploading');
+      await uploadToSignedUrl(init.upload, f, setProgress);
+      setPhase('verifying');
+      const done = await api.post<StatusResponse>(completePath ? completePath(init.document.id, init.version) : `/documents/${init.document.id}/versions/${init.version}/complete`, {}, { clinic: clinicMode });
+      if (done.uploadStatus === 'REJECTED') throw new Error(done.rejectReason ?? 'The file was rejected');
+      setPhase('done');
+      toast.success(`${f.name} uploaded and verified`);
+      invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k }));
+      onUploaded?.(init.document.id);
+    } catch (e) {
+      setPhase('error');
+      setError(e instanceof Error && !(e as { status?: number }).status ? e.message : errorMessage(e));
+    }
+  }
+
+  const busy = phase === 'hashing' || phase === 'uploading' || phase === 'verifying';
+  return (
+    <div className={cn('rounded-lg border border-dashed p-4', phase === 'error' && 'border-danger/40 bg-danger-soft/30', phase === 'done' && 'border-success/40 bg-success-soft/30')}>
+      <input ref={input} type="file" accept={ACCEPT} className="sr-only" onChange={(e) => e.target.files?.[0] && start(e.target.files[0])} aria-label={label} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="outline" onClick={() => input.current?.click()} disabled={busy}><FileUp /> {phase === 'done' || phase === 'error' ? 'Choose another file' : label}</Button>
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+          {phase === 'idle' && 'PDF or image, up to 25 MB. Files are checked for integrity and stored privately.'}
+          {phase === 'hashing' && <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Preparing {file?.name}…</span>}
+          {phase === 'uploading' && <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Uploading {file?.name}: {progress}%</span>}
+          {phase === 'verifying' && <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Verifying file integrity…</span>}
+          {phase === 'done' && <span className="inline-flex items-center gap-1.5 text-success"><CheckCircle2 className="h-4 w-4" /> {file?.name} saved</span>}
+          {phase === 'error' && <span role="alert" className="inline-flex items-center gap-1.5 text-danger"><XCircle className="h-4 w-4" /> {error}</span>}
+        </p>
+      </div>
+      {phase === 'uploading' && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden><div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} /></div>}
+    </div>
+  );
+}
+
+export async function openDocument(documentId: string, opts: { clinic?: boolean } = {}) {
+  try {
+    const { url } = await api.get<{ url: string }>(opts.clinic ? `/clinic/documents/${documentId}/download` : `/documents/${documentId}/download`, { clinic: opts.clinic });
+    window.open(url, '_blank', 'noopener,noreferrer');
+  } catch (e) {
+    toast.error(errorMessage(e));
+  }
+}

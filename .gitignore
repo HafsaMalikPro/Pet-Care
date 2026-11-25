@@ -1,0 +1,25 @@
+# dependencies (stored in *.nosync so iCloud does not evict them)
+node_modules
+node_modules.nosync
+.pnpm-store
+# builds
+.next
+.next.nosync
+dist
+dist.nosync
+out
+coverage
+*.tsbuildinfo
+next-env.d.ts
+# env & secrets
+.env
+.env.*
+!.env.example
+!.env.docker.example
+# local storage & artifacts
+backend/storage
+backend/var
+frontend/test-results
+frontend/playwright-report
+.DS_Store
+* 2.*

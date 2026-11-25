@@ -1,0 +1,21 @@
+{
+  "name": "petcare",
+  "private": true,
+  "version": "0.1.0",
+  "description": "PetCare: pet health, veterinary practice management and pet lifestyle platform",
+  "packageManager": "pnpm@11.17.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev:api": "pnpm --filter backend start:dev",
+    "dev:worker": "pnpm --filter backend worker:dev",
+    "dev:web": "pnpm --filter frontend dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter frontend test:e2e",
+    "db:migrate": "pnpm --filter backend db:migrate",
+    "db:seed": "pnpm --filter backend db:seed",
+    "check:icloud": "find backend/src backend/prisma backend/test frontend/src frontend/e2e -type f -flags +dataless 2>/dev/null | wc -l"
+  }
+}

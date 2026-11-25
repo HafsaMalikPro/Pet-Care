@@ -1,0 +1,104 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+
+env:
+  MONOREPO_ROOT: ${{ github.workspace }}
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  quality:
+    name: Lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The repo pins a developer-machine pnpm virtual store (iCloud workaround); CI uses the default.
+      - run: sed -i '/^virtualStoreDir:/d' pnpm-workspace.yaml
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter backend exec prisma generate
+      - run: pnpm --filter backend typecheck
+      - run: pnpm --filter backend lint
+      - run: pnpm --filter backend test:unit
+      - run: pnpm --filter frontend typecheck
+      - run: pnpm --filter frontend lint
+      - run: pnpm --filter backend build
+      - run: pnpm --filter frontend build
+
+  integration:
+    name: API integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env: { POSTGRES_USER: petcare, POSTGRES_PASSWORD: petcare, POSTGRES_DB: petcare_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U petcare" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://petcare:petcare@localhost:5432/petcare_test
+      REDIS_URL: redis://localhost:6379/1
+    steps:
+      - uses: actions/checkout@v4
+      - run: sed -i '/^virtualStoreDir:/d' pnpm-workspace.yaml
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter backend exec prisma generate
+      # test/setup/global-setup.ts applies migrations and seeds reference data
+      - run: pnpm --filter backend test:int
+      - name: Migration drift check
+        run: |
+          PGPASSWORD=petcare psql -h localhost -U petcare -d petcare_test -c 'CREATE DATABASE petcare_shadow'
+          pnpm --filter backend db:check
+        env: { SHADOW_DATABASE_URL: "postgresql://petcare:petcare@localhost:5432/petcare_shadow" }
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    needs: [quality]
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env: { POSTGRES_USER: petcare, POSTGRES_PASSWORD: petcare, POSTGRES_DB: petcare_e2e }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U petcare" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql://petcare:petcare@localhost:5432/petcare_e2e
+      REDIS_URL: redis://localhost:6379/2
+      JWT_ACCESS_SECRET: ci-e2e-access-secret-0123456789abcdefghijkl
+      STORAGE_SIGNING_SECRET: ci-e2e-storage-secret-0123456789
+      EMAIL_DRIVER: log
+      STORAGE_DRIVER: local
+      SEED_DEMO: "true"
+      DEMO_PASSWORD: DemoPassword123
+      APP_URL: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000
+      NEXT_PUBLIC_STORAGE_ORIGIN: http://localhost:4000
+    steps:
+      - uses: actions/checkout@v4
+      - run: sed -i '/^virtualStoreDir:/d' pnpm-workspace.yaml
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter frontend exec playwright install --with-deps chromium
+      - run: pnpm --filter backend exec prisma migrate deploy && pnpm --filter backend db:seed
+      - run: pnpm --filter backend build && pnpm --filter frontend build
+      - run: pnpm --filter frontend test:e2e
+        env: { E2E_START_SERVERS: "1" }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: frontend/playwright-report }

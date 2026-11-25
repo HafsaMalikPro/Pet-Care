@@ -1,0 +1,7 @@
+export interface Analytics {
+  totals: { users: number; pets: number; clinics: number; verifiedClinics: number; pendingVerification: number; openTickets: number; reportedReviews: number };
+  period: { newUsers: number; appointments: number; completed: number; cancelled: number; noShow: number; cancellationRate: number; failedNotifications: number };
+  series: { signups: { day: string; count: number }[]; appointments: { day: string; count: number }[] };
+}
+export interface AdminUserRow { id: string; email: string; status: string; emailVerifiedAt: string | null; createdAt: string; lastLoginAt: string | null; profile: { firstName: string; lastName: string } | null; platformRoles: string[]; pets: number; clinicMemberships: number }
+export interface AdminUser { id: string; email: string; status: string; emailVerifiedAt: string | null; mfaEnabled: boolean; createdAt: string; lastLoginAt: string | null; profile: { firstName: string; lastName: string; phone: string | null; timezone: string } | null; platformRoles: string[]; clinicMemberships: { roles: string[]; status: string; clinic: { id: string; name: string } }[]; ownedPets: { id: string; name: string; status: string; species: { name: string } }[]; loginEvents: { success: boolean; method: string; ipAddress: string | null; reason: string | null; createdAt: string }[]; subscription: { status: string; currentPeriodEnd: string; plan: { name: string } } | null }
