@@ -3,6 +3,7 @@ import * as React from 'react';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Button } from './button';
+import { CardSkeleton } from './skeleton';
 
 export function EmptyState({ icon: Icon = Inbox, title, description, action, className }: { icon?: React.ComponentType<{ className?: string }>; title: string; description?: string; action?: React.ReactNode; className?: string }) {
   return (
@@ -36,4 +37,14 @@ export function InlineAlert({ tone = 'info', title, children, className }: { ton
       {children && <div className="text-foreground/80">{children}</div>}
     </div>
   );
+}
+
+/**
+ * Loading and error handling for one query section: a skeleton while loading, an error with retry when the request
+ * failed, otherwise the children. Prevents a failed load from looking like an empty list.
+ */
+export function QueryBoundary({ query, rows = 3, children }: { query: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown }; rows?: number; children: React.ReactNode }) {
+  if (query.isLoading) return <CardSkeleton rows={rows} />;
+  if (query.isError) return <ErrorState error={query.error} onRetry={() => query.refetch()} />;
+  return <>{children}</>;
 }

@@ -1,6 +1,6 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Eye, FileText, Trash2 } from 'lucide-react';
+import { Download, Eye, FilePlus2, FileText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DocumentUpload, openDocument } from '@/components/forms/file-upload';
@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
 import { CardSkeleton } from '@/components/ui/skeleton';
@@ -27,6 +28,7 @@ export function DocumentsPanel({ petId, canUpload }: { petId: string; canUpload:
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('LAB_REPORT');
   const [toDelete, setToDelete] = useState<MedicalDocument | null>(null);
+  const [newVersion, setNewVersion] = useState<MedicalDocument | null>(null);
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/documents/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: key }); setToDelete(null); toast.success('Document removed'); } });
   const download = async (id: string) => {
     try { const { url } = await api.get<{ url: string }>(`/documents/${id}/download`, { query: { disposition: 'attachment' } }); window.location.href = url; } catch (e) { toast.error(errorMessage(e)); }
@@ -63,6 +65,7 @@ export function DocumentsPanel({ petId, canUpload }: { petId: string; canUpload:
                   <div className="flex gap-1">
                     <Button size="icon" variant="ghost" aria-label={`View ${d.title}`} onClick={() => openDocument(d.id)} disabled={!v}><Eye /></Button>
                     <Button size="icon" variant="ghost" aria-label={`Download ${d.title}`} onClick={() => download(d.id)} disabled={!v}><Download /></Button>
+                    {canUpload && d.source !== 'CLINIC' && <Button size="icon" variant="ghost" aria-label={`Upload a new version of ${d.title}`} onClick={() => setNewVersion(d)}><FilePlus2 /></Button>}
                     {canUpload && d.source !== 'CLINIC' && <Button size="icon" variant="ghost" aria-label={`Delete ${d.title}`} onClick={() => setToDelete(d)}><Trash2 /></Button>}
                   </div>
                 </li>
@@ -70,6 +73,13 @@ export function DocumentsPanel({ petId, canUpload }: { petId: string; canUpload:
             })}
           </ul>
         </Card>
+      )}
+      {newVersion && (
+        <Dialog open onOpenChange={(o) => !o && setNewVersion(null)}>
+          <DialogContent title={`New version: ${newVersion.title}`} description="The previous file is kept in the document’s version history.">
+            <DocumentUpload initPath={`/documents/${newVersion.id}/versions`} meta={{}} label="Choose the new file" invalidate={[[...key], [...petKeys.sub(petId, 'timeline')]]} onUploaded={() => { setNewVersion(null); toast.success('New version uploaded'); }} />
+          </DialogContent>
+        </Dialog>
       )}
       <ConfirmDialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)} title="Remove document?" description={`“${toDelete?.title}” will be removed from this pet’s records.`} confirmLabel="Remove" tone="danger" loading={del.isPending} onConfirm={() => toDelete && del.mutate(toDelete.id)} />
     </div>

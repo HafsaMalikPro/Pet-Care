@@ -1,7 +1,7 @@
 import {
   Activity, BarChart3, Bell, Bot, Building2, CalendarDays, CalendarRange, ClipboardList, CreditCard, FileText, FlaskConical, Flag, HeartPulse, Home,
   LayoutDashboard, LifeBuoy, MessageSquare, PackageSearch, PawPrint, Pill, Receipt, ScrollText, Settings, ShieldCheck, Sparkles, Star, Stethoscope,
-  Syringe, Users, UtensilsCrossed, Warehouse, Scissors, BookOpen, type LucideIcon,
+  Syringe, Users, UtensilsCrossed, Warehouse, Scissors, BookOpen, Server, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -90,6 +90,7 @@ export const ADMIN_NAV: NavGroup[] = [
     { href: '/admin/support', label: 'Support', icon: LifeBuoy },
     { href: '/admin/reports', label: 'Reports', icon: BarChart3 },
     { href: '/admin/audit-logs', label: 'Audit logs', icon: ScrollText },
+    { href: '/admin/system', label: 'System health', icon: Server },
     { href: '/admin/settings', label: 'Settings & flags', icon: Flag },
   ] },
 ];

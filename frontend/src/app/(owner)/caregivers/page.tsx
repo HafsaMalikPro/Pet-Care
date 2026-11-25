@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, UserPlus, Users } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { QuickFormDialog } from '@/components/forms/quick-form';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -98,7 +99,7 @@ function HouseholdView({ h }: { h: Household }) {
   const qc = useQueryClient();
   const { me } = useSession();
   const owner = h.myRole === 'PET_OWNER';
-  const [dialog, setDialog] = useState<null | { kind: 'invite' } | { kind: 'assign' } | { kind: 'grant'; petId: string; userId: string } | { kind: 'remove'; userId: string; name: string }>(null);
+  const [dialog, setDialog] = useState<null | { kind: 'invite' } | { kind: 'assign' } | { kind: 'grant'; petId: string; userId: string } | { kind: 'remove'; userId: string; name: string } | { kind: 'rename' }>(null);
   const cal = useQuery({ queryKey: ['households', h.id, 'calendar'], queryFn: () => api.get<CareCalendar>(`/households/${h.id}/care-calendar`, { query: { days: 7 } }) });
   const activity = useQuery({ queryKey: ['households', h.id, 'activity'], queryFn: () => api.get<{ at: string; pet: string; by: string | null; text: string }[]>(`/households/${h.id}/activity`) });
   const inv = () => qc.invalidateQueries({ queryKey: ['households'] });
@@ -108,10 +109,13 @@ function HouseholdView({ h }: { h: Household }) {
   const memberName = (id: string) => h.members.find((m) => m.userId === id)?.name ?? 'Former member';
   const others = h.members.filter((m) => m.userId !== me?.id && m.status === 'ACTIVE');
   return (
+    <>
+    {dialog?.kind === 'rename' && <QuickFormDialog open onOpenChange={(o) => !o && setDialog(null)} title="Rename household" fields={[{ name: 'name', label: 'Name', required: true, defaultValue: h.name }]}
+      onSubmit={async (v) => { await api.patch(`/households/${h.id}`, { name: v.name.trim() }); inv(); toast.success('Household renamed'); }} />}
     <Tabs defaultValue="people">
       <TabsList><TabsTrigger value="people">People & access</TabsTrigger><TabsTrigger value="calendar">Care calendar</TabsTrigger><TabsTrigger value="activity">Activity</TabsTrigger></TabsList>
       <TabsContent value="people" className="space-y-4">
-        {owner && <div className="flex gap-2"><Button onClick={() => setDialog({ kind: 'invite' })}><UserPlus /> Invite</Button><Button variant="outline" onClick={() => setDialog({ kind: 'assign' })} disabled={!h.pets.length}>Assign task</Button></div>}
+        {owner && <div className="flex gap-2"><Button onClick={() => setDialog({ kind: 'invite' })}><UserPlus /> Invite</Button><Button variant="ghost" onClick={() => setDialog({ kind: 'rename' })}>Rename household</Button><Button variant="outline" onClick={() => setDialog({ kind: 'assign' })} disabled={!h.pets.length}>Assign task</Button></div>}
         <Card><CardHeader><CardTitle>Members</CardTitle></CardHeader><CardContent>
           <ul className="divide-y text-sm">{h.members.filter((m) => m.status === 'ACTIVE').map((m) => (
             <li key={m.userId} className="py-3">
@@ -149,6 +153,7 @@ function HouseholdView({ h }: { h: Household }) {
       <ConfirmDialog open={dialog?.kind === 'remove'} onOpenChange={(o) => !o && setDialog(null)} title="Remove from household?" description={dialog?.kind === 'remove' ? `${dialog.name} immediately loses access to all your pets and their care tasks end. Their past logs stay in the history.` : ''} confirmLabel="Remove" tone="danger" loading={remove.isPending} onConfirm={() => dialog?.kind === 'remove' && remove.mutate(dialog.userId)} />
       {!owner && <p className="mt-4 text-xs text-muted-foreground">You’re a {roleLabel(h.myRole).toLowerCase()} here. Shared by {memberName(h.members.find((m) => m.role === 'PET_OWNER')?.userId ?? '')}.</p>}
     </Tabs>
+    </>
   );
 }
 

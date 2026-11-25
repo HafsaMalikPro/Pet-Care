@@ -78,9 +78,10 @@ export function DocumentUpload({ initPath, completePath, meta, onUploaded, inval
   );
 }
 
-export async function openDocument(documentId: string, opts: { clinic?: boolean } = {}) {
+export async function openDocument(documentId: string, opts: { clinic?: boolean; verification?: boolean } = {}) {
   try {
-    const { url } = await api.get<{ url: string }>(opts.clinic ? `/clinic/documents/${documentId}/download` : `/documents/${documentId}/download`, { clinic: opts.clinic });
+    const path = opts.verification ? `/clinic/verification/documents/${documentId}/download` : opts.clinic ? `/clinic/documents/${documentId}/download` : `/documents/${documentId}/download`;
+    const { url } = await api.get<{ url: string }>(path, { clinic: opts.clinic || opts.verification });
     window.open(url, '_blank', 'noopener,noreferrer');
   } catch (e) {
     toast.error(errorMessage(e));

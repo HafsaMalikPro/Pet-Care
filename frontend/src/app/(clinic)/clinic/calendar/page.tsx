@@ -42,6 +42,7 @@ export default function CalendarPage() {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={filter.showCancelled} onChange={(e) => setFilter((f) => ({ ...f, showCancelled: e.target.checked }))} /> Show cancelled</label>
       </div>
       {q.isError && <ErrorState error={q.error} onRetry={() => q.refetch()} className="mb-4" />}
+      {q.isFetching && !q.data && <p className="mb-2 text-sm text-muted-foreground" role="status" aria-live="polite">Loading appointments…</p>}
       <div className="rounded-lg border bg-surface p-3">
         <FullCalendar
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, luxonPlugin]}

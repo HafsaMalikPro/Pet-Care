@@ -35,4 +35,4 @@ export function proxy(req: NextRequest) {
   return res;
 }
 
-export const config = { matcher: ['/((?!api|_next|icon.svg|favicon.ico|robots.txt|sitemap.xml).*)'] };
+export const config = { matcher: ['/((?!api|_next|icon.svg|favicon.ico|robots.txt|sitemap.xml|sw.js).*)'] };

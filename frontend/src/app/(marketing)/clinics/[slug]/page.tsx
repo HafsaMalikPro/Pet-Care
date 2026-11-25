@@ -3,16 +3,35 @@ import { useQuery } from '@tanstack/react-query';
 import { Building2, CalendarPlus, Globe, Mail, MapPin, Phone, Siren, Stethoscope, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { QuickFormDialog } from '@/components/forms/quick-form';
 import { Rating, VerifiedBadge } from '@/components/clinics/clinic-bits';
 import { Badge, DemoBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CardSkeleton } from '@/components/ui/skeleton';
 import { ErrorState } from '@/components/ui/states';
+import { useSession } from '@/hooks/use-session';
 import { api } from '@/lib/api';
 import { fmtDate, money } from '@/lib/format';
 import { titleCase } from '@/lib/utils';
 import { DAY_NAMES, type ClinicProfile } from '@/types/clinic';
+
+/** Lets a signed-in user report an abusive or fake review to PetCare moderators. */
+function ReportReview({ reviewId, slug }: { reviewId: string; slug: string }) {
+  const { me } = useSession();
+  const [open, setOpen] = useState(false);
+  if (!me) return <Link href={`/login?next=${encodeURIComponent(`/clinics/${slug}`)}`} className="text-xs text-muted-foreground hover:underline">Report</Link>;
+  return (
+    <>
+      <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={() => setOpen(true)}>Report</button>
+      <QuickFormDialog open={open} onOpenChange={setOpen} title="Report this review" description="PetCare moderators review every report. The author is not told who reported it." submitLabel="Send report"
+        fields={[{ name: 'text', label: 'What is wrong with this review?', type: 'textarea', required: true }]}
+        onSubmit={async (v) => { if (v.text.trim().length < 3) throw new Error('Please describe the problem'); await api.post(`/reviews/${reviewId}/report`, { text: v.text.trim() }); toast.success('Thank you. Our moderators will look at it.'); }} />
+    </>
+  );
+}
 
 export default function ClinicProfilePage() {
   const { slug } = useParams<{ slug: string }>();
@@ -75,6 +94,7 @@ export default function ClinicProfilePage() {
                     <div className="flex flex-wrap items-center gap-2"><Rating value={r.rating} count={1} />{r.verified && <Badge tone="success">Verified appointment</Badge>}<span className="text-xs text-muted-foreground">{r.author} · {fmtDate(r.createdAt)}{r.doctor ? ` · ${r.doctor}` : ''}</span></div>
                     {r.title && <p className="mt-1 font-medium">{r.title}</p>}<p className="mt-1">{r.body}</p>
                     {r.clinicResponse && <div className="mt-2 rounded-md bg-muted p-2.5 text-xs"><span className="font-semibold">Response from the clinic: </span>{r.clinicResponse}</div>}
+                    <div className="mt-1.5"><ReportReview reviewId={r.id} slug={slug} /></div>
                   </li>
                 ))}</ul>
               )}

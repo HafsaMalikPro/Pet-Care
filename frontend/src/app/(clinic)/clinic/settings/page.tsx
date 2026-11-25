@@ -4,7 +4,8 @@ import { Plus } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
-import { DocumentUpload } from '@/components/forms/file-upload';
+import { ClinicAccessTier } from '@/components/account/access-tier';
+import { DocumentUpload, openDocument } from '@/components/forms/file-upload';
 import { QuickFormDialog } from '@/components/forms/quick-form';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -120,7 +121,7 @@ function Verification({ o }: { o: Overview }) {
         <div><p className="mb-1 text-xs font-semibold">History</p><ul className="space-y-1 text-xs">{o.verificationReviews.map((r) => <li key={r.id} className="flex gap-2"><span className="w-36 text-muted-foreground">{fmtDateTime(r.createdAt)}</span><StatusBadge status={r.toStatus} /><span>{r.notes}</span></li>)}</ul></div>
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Supporting documents</CardTitle></CardHeader><CardContent className="space-y-3">
-        <ul className="space-y-1 text-sm">{o.verificationDocuments.map((d) => <li key={d.id} className="flex justify-between"><span>{d.title}</span><Badge tone={d.status === 'AVAILABLE' ? 'success' : 'neutral'}>{d.status === 'AVAILABLE' ? 'Uploaded' : titleCase(d.status)}</Badge></li>)}{!o.verificationDocuments.length && <li className="text-muted-foreground">No documents yet.</li>}</ul>
+        <ul className="space-y-1 text-sm">{o.verificationDocuments.map((d) => <li key={d.id} className="flex items-center justify-between gap-2"><span>{d.title}</span><span className="flex items-center gap-2">{d.status === 'AVAILABLE' && <Button size="sm" variant="ghost" onClick={() => openDocument(d.id, { verification: true })}>Download</Button>}<Badge tone={d.status === 'AVAILABLE' ? 'success' : 'neutral'}>{d.status === 'AVAILABLE' ? 'Uploaded' : titleCase(d.status)}</Badge></span></li>)}{!o.verificationDocuments.length && <li className="text-muted-foreground">No documents yet.</li>}</ul>
         <Field label="Document title" htmlFor="v-title"><Input id="v-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Practice registration certificate" /></Field>
         {title.trim() && <DocumentUpload initPath="/clinic/verification/documents" completePath={(id, v) => `/clinic/verification/documents/${id}/versions/${v}/complete`} meta={{ title }} clinicMode invalidate={[[...clinicKeys.all(clinic.clinicId)]]} onUploaded={() => setTitle('')} />}
       </CardContent></Card>
@@ -138,11 +139,12 @@ function Inner() {
     <>
       <PageHeader title="Clinic settings" description={`Access tier: ${titleCase(q.data.entitlements.planCode)} · up to ${q.data.entitlements.maxBranches} branch(es), ${q.data.entitlements.maxDoctors} doctor(s)`} />
       <Tabs defaultValue={tab}>
-        <TabsList><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="rules">Appointment rules</TabsTrigger><TabsTrigger value="services">Services & prices</TabsTrigger><TabsTrigger value="verification">Verification</TabsTrigger></TabsList>
+        <TabsList><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="rules">Appointment rules</TabsTrigger><TabsTrigger value="services">Services & prices</TabsTrigger><TabsTrigger value="verification">Verification</TabsTrigger><TabsTrigger value="tier">Access tier</TabsTrigger></TabsList>
         <TabsContent value="profile"><Profile o={q.data} /></TabsContent>
         <TabsContent value="rules"><Rules o={q.data} /></TabsContent>
         <TabsContent value="services"><Services /></TabsContent>
         <TabsContent value="verification"><Verification o={q.data} /></TabsContent>
+        <TabsContent value="tier"><ClinicAccessTier /></TabsContent>
       </Tabs>
     </>
   );

@@ -113,6 +113,8 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
   const rx = useMutation({ mutationFn: () => api.post('/prescriptions', { petId: c.petId, consultationId: c.id, items: toPayload(rxItems) }, { clinic: true }), onSuccess: () => { setDialog(null); setRxItems([emptyItem()]); refresh(); toast.success('Prescription issued; owner reminders scheduled'); } });
   const doAmend = useMutation({ mutationFn: () => api.post(`/clinic/consultations/${c.id}/amendments`, { field: amend.field, value: amend.value || null, reason: amend.reason }, { clinic: true }), onSuccess: () => { setDialog(null); setAmend({ field: 'assessment', value: '', reason: '' }); refresh(); toast.success('Amendment saved; the original is preserved'); } });
   const delDx = useMutation({ mutationFn: (dx: string) => api.delete(`/clinic/consultations/${c.id}/diagnoses/${dx}`, { clinic: true }), onSuccess: refresh });
+  const txStatus = useMutation({ mutationFn: (v: { id: string; status: string }) => api.patch(`/clinic/consultations/treatments/${v.id}`, { status: v.status }, { clinic: true }), onSuccess: () => { refresh(); toast.success('Treatment updated'); } });
+  const canWriteClinical = clinic.can('clinic:clinical.write');
 
   const status = { saved: [CheckCircle2, 'All changes saved', 'text-success'], dirty: [PenLine, 'Unsaved changes…', 'text-muted-foreground'], saving: [Loader2, 'Saving…', 'text-muted-foreground'], offline: [CloudOff, 'Offline: saved on this device, will retry', 'text-warning'], conflict: [AlertTriangle, 'Changed elsewhere. Reload to continue.', 'text-danger'] }[save] as [typeof CheckCircle2, string, string];
   const StatusIcon = status[0];
@@ -142,7 +144,15 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
             {!c.diagnoses.length ? <p className="text-muted-foreground">None yet.</p> : c.diagnoses.map((d) => <div key={d.id} className="flex items-start justify-between gap-2"><p>{d.isDifferential && <Badge className="mr-1">Differential</Badge>}{d.name}{d.code ? <span className="text-xs text-muted-foreground"> ({d.code})</span> : null}</p>{open && canSign && <Button size="icon" variant="ghost" aria-label="Remove diagnosis" onClick={() => delDx.mutate(d.id)}><Trash2 /></Button>}</div>)}
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Treatments & procedures</CardTitle>{open && <Button size="sm" variant="ghost" onClick={() => setDialog('tx')}><Plus /></Button>}</CardHeader><CardContent className="space-y-1.5 text-sm">
-            {!c.treatments.length ? <p className="text-muted-foreground">None.</p> : c.treatments.map((t) => <p key={t.id}><Badge className="mr-1">{titleCase(t.type)}</Badge>{t.name} <span className="text-xs text-muted-foreground">({t.status.toLowerCase()})</span></p>)}
+            {!c.treatments.length ? <p className="text-muted-foreground">None.</p> : c.treatments.map((t) => (
+              <div key={t.id} className="flex flex-wrap items-center gap-2"><Badge className="mr-1">{titleCase(t.type)}</Badge>{t.name}
+                {canWriteClinical ? (
+                  <Select className="h-7 w-32 text-xs" aria-label={`Status of ${t.name}`} value={t.status} disabled={txStatus.isPending} onChange={(e) => txStatus.mutate({ id: t.id, status: e.target.value })}>
+                    {['PLANNED', 'ACTIVE', 'COMPLETED', 'CANCELLED'].map((st) => <option key={st} value={st}>{titleCase(st)}</option>)}
+                  </Select>
+                ) : <span className="text-xs text-muted-foreground">({t.status.toLowerCase()})</span>}
+              </div>
+            ))}
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Prescriptions</CardTitle>{clinic.can('clinic:prescriptions.write') && <Button size="sm" variant="ghost" onClick={() => setDialog('rx')}><Plus /></Button>}</CardHeader><CardContent className="space-y-1.5 text-sm">
             {!c.prescriptions.length ? <p className="text-muted-foreground">None issued.</p> : c.prescriptions.map((p) => <div key={p.id} className="flex justify-between gap-2"><span>{p.items.map((i) => `${i.medicationName} ${i.strength ?? ''}: ${i.dosage}, ${i.frequency}`).join('; ')}</span><StatusBadge status={p.status} /></div>)}

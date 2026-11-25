@@ -23,6 +23,10 @@ export function buildCsp(nonce: string): string {
     "font-src 'self' data:",
     `connect-src 'self' ${API_ORIGIN} ${SOCKET} ${wsOf(SOCKET)} ${STORAGE}`.replace(/\s+/g, ' '),
     `media-src 'self' blob: ${STORAGE}`,
+    // The push service worker (/sw.js). Without this, worker-src falls back to script-src, where 'strict-dynamic'
+    // ignores 'self' and registration would be refused.
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "frame-src 'none'",
     "object-src 'none'",
     "base-uri 'self'",

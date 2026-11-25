@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader, Stat } from '@/components/ui/page-header';
 import { CardSkeleton } from '@/components/ui/skeleton';
-import { EmptyState } from '@/components/ui/states';
+import { EmptyState, ErrorState, QueryBoundary } from '@/components/ui/states';
 import { petKeys, usePetScope } from '@/features/pets/hooks';
 import { useSession } from '@/hooks/use-session';
 import { api } from '@/lib/api';
@@ -56,11 +56,11 @@ function ActivityInner() {
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader><div><CardTitle>Weight trend</CardTitle><CardDescription>Discuss significant changes with your veterinarian.</CardDescription></div></CardHeader>
-              <CardContent>{weights.isLoading ? <CardSkeleton /> : <TrendLine label="Weight" unit={unit} target={w?.targetWeightKg != null ? Number(fromKg(w.targetWeightKg, units).toFixed(1)) : null} data={[...(w?.logs ?? [])].reverse().map((l) => ({ x: fmtDate(l.measuredAt, 'd MMM'), y: Number(fromKg(l.weightKg, units).toFixed(2)) }))} />}</CardContent>
+              <CardContent>{weights.isLoading ? <CardSkeleton /> : weights.isError ? <ErrorState error={weights.error} onRetry={() => weights.refetch()} /> : <TrendLine label="Weight" unit={unit} target={w?.targetWeightKg != null ? Number(fromKg(w.targetWeightKg, units).toFixed(1)) : null} data={[...(w?.logs ?? [])].reverse().map((l) => ({ x: fmtDate(l.measuredAt, 'd MMM'), y: Number(fromKg(l.weightKg, units).toFixed(2)) }))} />}</CardContent>
             </Card>
             <Card>
               <CardHeader><div><CardTitle>Daily activity (14 days)</CardTitle><CardDescription>Minutes per day{summary.data?.goalMinutes ? `; dashed line is the ${summary.data.goalMinutes}-minute goal` : ''}.</CardDescription></div><Button size="sm" variant="ghost" onClick={() => setGoalOpen(true)}>Set goal</Button></CardHeader>
-              <CardContent>{summary.isLoading ? <CardSkeleton /> : <DailyBars unit="min" goal={summary.data?.goalMinutes} data={days.map((d) => ({ x: d.date.slice(5), y: d.minutes }))} />}</CardContent>
+              <CardContent>{summary.isLoading ? <CardSkeleton /> : summary.isError ? <ErrorState error={summary.error} onRetry={() => summary.refetch()} /> : <DailyBars unit="min" goal={summary.data?.goalMinutes} data={days.map((d) => ({ x: d.date.slice(5), y: d.minutes }))} />}</CardContent>
             </Card>
             <Card>
               <CardHeader><CardTitle>Weight log</CardTitle></CardHeader>
@@ -68,7 +68,7 @@ function ActivityInner() {
             </Card>
             <Card>
               <CardHeader><CardTitle>Recent activity</CardTitle></CardHeader>
-              <CardContent>{!acts.data?.length ? <EmptyState title="No activity logged" description="Log walks, runs and play sessions." /> : <ul className="divide-y text-sm">{acts.data.map((a) => <li key={a.id} className="flex items-center justify-between gap-2 py-2"><span>{titleCase(a.type)} · {a.durationMinutes} min{a.distanceKm ? ` · ${units === 'IMPERIAL' ? `${(Number(a.distanceKm) / 1.609).toFixed(1)} mi` : `${a.distanceKm} km`}` : ''}<span className="ml-2 text-xs text-muted-foreground">{fmtDateTime(a.startedAt)}</span></span><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => delAct.mutate(a.id)}><Trash2 /></Button></li>)}</ul>}</CardContent>
+              <CardContent><QueryBoundary query={acts}>{!acts.data?.length ? <EmptyState title="No activity logged" description="Log walks, runs and play sessions." /> : <ul className="divide-y text-sm">{acts.data.map((a) => <li key={a.id} className="flex items-center justify-between gap-2 py-2"><span>{titleCase(a.type)} · {a.durationMinutes} min{a.distanceKm ? ` · ${units === 'IMPERIAL' ? `${(Number(a.distanceKm) / 1.609).toFixed(1)} mi` : `${a.distanceKm} km`}` : ''}<span className="ml-2 text-xs text-muted-foreground">{fmtDateTime(a.startedAt)}</span></span><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => delAct.mutate(a.id)}><Trash2 /></Button></li>)}</ul>}</QueryBoundary></CardContent>
             </Card>
           </div>
         </>
