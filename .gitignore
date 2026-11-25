@@ -15,6 +15,7 @@ next-env.d.ts
 .env
 .env.*
 !.env.example
+!.env.test.example
 !.env.docker.example
 # local storage & artifacts
 backend/storage

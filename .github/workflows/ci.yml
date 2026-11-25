@@ -27,6 +27,8 @@ jobs:
       - run: pnpm --filter backend test:unit
       - run: pnpm --filter frontend typecheck
       - run: pnpm --filter frontend lint
+      - name: Frontend unit and component tests (Vitest)
+        run: pnpm --filter frontend test
       - run: pnpm --filter backend build
       - run: pnpm --filter frontend build
 
@@ -54,6 +56,13 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter backend exec prisma generate
+      # The suite reads backend/.env.test (gitignored); build it from the committed example with the CI database.
+      - name: Test environment file
+        working-directory: backend
+        run: |
+          cp .env.test.example .env.test
+          echo "DATABASE_URL=$DATABASE_URL" >> .env.test
+          echo "REDIS_URL=$REDIS_URL" >> .env.test
       # test/setup/global-setup.ts applies migrations and seeds reference data
       - run: pnpm --filter backend test:int
       - name: Migration drift check

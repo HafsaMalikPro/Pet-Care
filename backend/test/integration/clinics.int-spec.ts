@@ -11,9 +11,11 @@ describe('Clinic discovery, management & verification', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let clinic: TestClinic;
+  // Unique per run: the test database keeps clinics from earlier runs, so a shared name would page this one out.
+  const NAME = `Discovery Vets ${Date.now()}`;
   beforeAll(async () => {
     ({ app, prisma } = await createTestApp());
-    clinic = await createClinic(app, { name: `Discovery Vets ${Date.now()}` });
+    clinic = await createClinic(app, { name: NAME });
   });
   afterAll(() => app.close());
   const http = () => request(app.getHttpServer());
@@ -62,22 +64,23 @@ describe('Clinic discovery, management & verification', () => {
 
   describe('directory & profiles', () => {
     it('lists verified clinics publicly with filters, and hides unverified ones by default', async () => {
-      const pending = await createClinic(app, { verify: false, name: `Pending Clinic ${Date.now()}` });
-      const res = await http().get('/api/v1/clinics').query({ q: 'Discovery Vets', species: 'DOG' }).expect(200);
+      const pendingName = `Pending Clinic ${Date.now()}`;
+      const pending = await createClinic(app, { verify: false, name: pendingName });
+      const res = await http().get('/api/v1/clinics').query({ q: NAME, species: 'DOG' }).expect(200);
       expect(res.body.data.some((c: { id: string; verified: boolean }) => c.id === clinic.clinicId && c.verified)).toBe(true);
       const all = await http().get('/api/v1/clinics').query({ pageSize: 100 }).expect(200);
       expect(all.body.data.some((c: { id: string }) => c.id === pending.clinicId)).toBe(false);
-      const withPending = await http().get('/api/v1/clinics').query({ includeUnverified: true, q: 'Pending Clinic' }).expect(200);
+      const withPending = await http().get('/api/v1/clinics').query({ includeUnverified: true, q: pendingName }).expect(200);
       expect(withPending.body.data.find((c: { id: string }) => c.id === pending.clinicId).verified).toBe(false);
-      const none = await http().get('/api/v1/clinics').query({ q: 'Discovery Vets', species: 'FISH' }).expect(200);
+      const none = await http().get('/api/v1/clinics').query({ q: NAME, species: 'FISH' }).expect(200);
       expect(none.body.data).toHaveLength(0);
     });
 
     it('supports distance search and shows the next available slot', async () => {
-      const near = await http().get('/api/v1/clinics').query({ lat: 51.5, lng: -0.1, radiusKm: 5, q: 'Discovery Vets' }).expect(200);
+      const near = await http().get('/api/v1/clinics').query({ lat: 51.5, lng: -0.1, radiusKm: 5, q: NAME }).expect(200);
       expect(near.body.data[0].distanceKm).toBeLessThan(1);
       expect(near.body.data[0].nextAvailable).toBeTruthy();
-      const far = await http().get('/api/v1/clinics').query({ lat: 40.7, lng: -74, radiusKm: 50, q: 'Discovery Vets' }).expect(200);
+      const far = await http().get('/api/v1/clinics').query({ lat: 40.7, lng: -74, radiusKm: 50, q: NAME }).expect(200);
       expect(far.body.data).toHaveLength(0);
     });
 
