@@ -39,3 +39,24 @@ describe('formatting', () => {
     expect(bytes(25 * 1024 * 1024)).toBe('25.0 MB');
   });
 });
+
+describe('doseTimeLabel (medication time zones)', () => {
+  // 08:00 in London in winter is 08:00 UTC; in summer (BST) 07:00 UTC.
+  const winter = '2026-11-25T08:00:00.000Z';
+  const summer = '2026-07-01T07:00:00.000Z';
+
+  it('shows the prescribed wall-clock time in the schedule’s own zone, whatever the viewer’s zone', async () => {
+    const { doseTimeLabel } = await import('./format');
+    expect(doseTimeLabel(winter, 'Europe/London', 'Europe/London')).toEqual({ time: '08:00', local: null, zone: null });
+    expect(doseTimeLabel(winter, 'Europe/London', 'Asia/Karachi')).toEqual({ time: '08:00', local: '13:00', zone: 'London' });
+    expect(doseTimeLabel(summer, 'Europe/London', 'Asia/Karachi')).toEqual({ time: '08:00', local: '12:00', zone: 'London' });
+    expect(doseTimeLabel(winter, 'Europe/London', 'America/New_York')).toEqual({ time: '08:00', local: '03:00', zone: 'London' });
+  });
+
+  it('does not add a local time when the clocks agree, and falls back to the viewer zone for legacy data', async () => {
+    const { doseTimeLabel } = await import('./format');
+    expect(doseTimeLabel(winter, 'Europe/Dublin', 'Europe/London').local).toBeNull();
+    expect(doseTimeLabel(winter, 'America/Los_Angeles', 'Asia/Karachi').zone).toBe('Los Angeles');
+    expect(doseTimeLabel(winter, undefined, 'Asia/Karachi')).toEqual({ time: '13:00', local: null, zone: null });
+  });
+});

@@ -65,3 +65,16 @@ export function bytes(n: number) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/**
+ * Dose time label. Medication schedules are anchored to the time zone they were prescribed in (the owner's zone at the
+ * time), so a dose stays at its prescribed wall-clock time there even when someone views it from elsewhere.
+ * Shows the prescribed time; adds the viewer's local equivalent when the zones give a different clock time.
+ */
+export function doseTimeLabel(scheduledFor: string | Date, scheduleTz: string | undefined, viewerTz: string): { time: string; local: string | null; zone: string | null } {
+  if (!scheduleTz) return { time: fmtTime(scheduledFor, viewerTz), local: null, zone: null };
+  const time = fmtTime(scheduledFor, scheduleTz);
+  const local = fmtTime(scheduledFor, viewerTz);
+  if (local === time) return { time, local: null, zone: null };
+  return { time, local, zone: scheduleTz.split('/').pop()!.replace(/_/g, ' ') };
+}

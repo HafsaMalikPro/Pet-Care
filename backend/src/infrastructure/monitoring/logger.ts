@@ -1,3 +1,4 @@
+import { RequestMethod } from '@nestjs/common';
 import type { Params } from 'nestjs-pino';
 
 /** Structured JSON logging with request IDs; secrets and medical payloads are redacted. */
@@ -12,6 +13,9 @@ export function redactUrl(url: string | undefined): string | undefined {
 export function loggerOptions(): Params {
   const pretty = process.env.NODE_ENV !== 'production' && process.env.LOG_PRETTY !== 'false';
   return {
+    // nestjs-pino defaults to the legacy "*" route, which Express 5 / path-to-regexp 8 no longer accept (Nest logs a
+    // LegacyRouteConverter warning and auto-converts it). The named wildcard is the supported form for all routes.
+    forRoutes: [{ path: '{*splat}', method: RequestMethod.ALL }],
     pinoHttp: {
       level: process.env.LOG_LEVEL ?? (process.env.NODE_ENV === 'test' ? 'silent' : 'info'),
       genReqId: (req) => (req as { id?: string }).id ?? '',

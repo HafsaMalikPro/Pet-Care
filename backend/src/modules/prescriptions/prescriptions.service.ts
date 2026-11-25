@@ -228,7 +228,8 @@ export class PrescriptionsService {
         const log = s.logs.find((l) => l.scheduledFor.getTime() === at.getTime());
         if (s.status !== 'ACTIVE' && !log && at > s.updatedAt) continue;
         out.push({
-          scheduleId: s.id, scheduledFor: at, pet: s.pet, prescriptionId: s.item.prescription.id, source: s.item.prescription.source, clinic: s.item.prescription.clinic?.name ?? null,
+          // The schedule's own time zone: prescribed times are wall-clock times there (see docs/MEDICATION_TIME_ZONES.md).
+          scheduleId: s.id, scheduledFor: at, timezone: s.timezone, pet: s.pet, prescriptionId: s.item.prescription.id, source: s.item.prescription.source, clinic: s.item.prescription.clinic?.name ?? null,
           medicationName: s.item.medicationName, strength: s.item.strength, dosage: s.item.dosage, route: s.item.route, instructions: s.item.instructions,
           log: log ? { id: log.id, status: log.status, administeredAt: log.administeredAt, notes: log.notes, sideEffects: log.sideEffects, loggedById: log.loggedById } : null,
           canLog: canLog.has(s.petId) && s.status === 'ACTIVE',

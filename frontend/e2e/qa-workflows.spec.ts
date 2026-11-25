@@ -83,6 +83,23 @@ test.describe('owner workflows', () => {
     await chart.screenshot({ path: join(SHOTS, 'weight-chart.jpeg'), type: 'jpeg', quality: 70 });
   });
 
+  test('dose times stay at the prescribed time for a viewer in another time zone', async ({ browser }) => {
+    for (const [timezoneId, local] of [['Asia/Karachi', 'London · 13:00 here'], ['Europe/London', null]] as const) {
+      const ctx = await browser.newContext({ timezoneId });
+      const page = await ctx.newPage();
+      await signIn(page, 'qa.amelia@qa.petcare.test');
+      await page.goto('/dashboard');
+      const times = page.getByTestId('dose-time');
+      await expect(times.first()).toBeVisible();
+      // Bella's meloxicam and Luna's benazepril were prescribed for 08:00 Europe/London.
+      await expect(times.first()).toContainText('08:00');
+      if (local) await expect(times.first()).toContainText(local);
+      else await expect(times.first()).not.toContainText('here');
+      await shot(page, `doses-${timezoneId.replace('/', '-')}`);
+      await ctx.close();
+    }
+  });
+
   test('stored XSS payloads render as text, never as markup', async ({ page }) => {
     let dialog = false;
     page.on('dialog', async (d) => { dialog = true; await d.dismiss(); });
