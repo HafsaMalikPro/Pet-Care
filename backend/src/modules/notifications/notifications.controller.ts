@@ -11,6 +11,7 @@ import { HHMM } from '../../common/utils/time';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { PushService } from '../../infrastructure/email/push.service';
 import { SmsService } from '../../infrastructure/email/sms.service';
+import { isAllowedPushEndpoint } from '../../common/utils/push-endpoint';
 
 class PreferenceDto {
   @ApiProperty({ enum: NotificationCategory }) @IsEnum(NotificationCategory) category: NotificationCategory;
@@ -116,6 +117,9 @@ export class NotificationsController {
 
   @Post('push-subscriptions')
   async subscribe(@CurrentUser() user: AuthUser, @Body() dto: PushSubscriptionDto) {
+    if (!isAllowedPushEndpoint(dto.endpoint)) throw Errors.invalid('INVALID_PUSH_ENDPOINT', 'This push endpoint is not from a supported browser push service');
+    // Re-registering a known endpoint moves it to the signed-in user (one browser shared by two accounts). The endpoint
+    // URL is an unguessable capability held only by that browser, which is the proof of possession.
     await this.prisma.pushSubscription.upsert({ where: { endpoint: dto.endpoint }, update: { userId: user.id, p256dh: dto.p256dh, auth: dto.auth }, create: { ...dto, userId: user.id } });
     return { subscribed: true };
   }

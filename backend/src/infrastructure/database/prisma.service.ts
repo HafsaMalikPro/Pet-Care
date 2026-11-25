@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { tenantScope } from './tenant-scope';
+import { assertRuntimeRole } from './runtime-role';
 
 export type Tx = Prisma.TransactionClient;
 
@@ -56,6 +57,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
   async onModuleInit() {
     await this.$connect();
+    await assertRuntimeRole(this);
   }
   async onModuleDestroy() {
     await this.$disconnect();

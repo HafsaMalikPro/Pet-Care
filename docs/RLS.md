@@ -29,6 +29,7 @@
   ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO petcare_app;
   ```
 - Verify: `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;` must return `f | f` for the runtime connection.
+- **Enforced at startup (2026-11-25):** `PrismaService` runs this check on connect (`src/infrastructure/database/runtime-role.ts`). In production the API and worker **refuse to start** as a superuser or BYPASSRLS role; outside production they log a warning. `DATABASE_ALLOW_PRIVILEGED_ROLE=true` is an explicit, logged escape hatch for single-role platforms and should not be used in a normal deployment. Unit-tested in `test/unit/runtime-role.spec.ts`.
 - Use transaction-mode-safe pooling: PgBouncer transaction mode works because the setting is transaction-local. Do not add session-level `SET` statements.
 
 ## Stage 2a–2c (implemented 2026-11-25)
@@ -58,8 +59,16 @@
 - Cost: +0.3 ms per query (p50 0.47 → 0.79 ms, p95 0.59 → 0.94 ms); 500 queries over 50 concurrent requests: 102 → 113 ms (+11%).
 - Local setup for the app role: create `petcare_app` as in `deploy/postgres/10-app-role.sh` and `GRANT petcare_rls_probe TO petcare_app` (the probe-role tests switch roles).
 
+## Stage 2d: decision (2026-11-25)
+Stage 2d as first proposed ("deny by default unless a tenant or an `app.scope` is set") was **not implemented**, after review:
+- Every owner, platform and worker query would have to carry an `app.scope`. The only place to set it is the same Prisma extension that already sets the tenant, so it would be set automatically for every non-clinic query. The policy would then allow exactly what it allows today. It would add a transaction and +0.3 ms to *every* query, including the owner paths that are most of the traffic.
+- The real gaps it targets are covered instead by:
+  1. the **startup role check** above, so policies can never be silently inert in production;
+  2. the **object-level authorization sweep** (`test/integration/resource-isolation.int-spec.ts`, see `docs/API_TEST_MATRIX.md`). Every owner and clinic route that addresses a resource is called by a stranger and by another clinic's admin with valid requests, and must be refused with the database unchanged. It was mutation-tested: removing one access check fails it.
+- The protection that 2d was meant to lead to is **owner-side RLS (2e)**: `app.user_id` with policies on pets and records that follow households, per-pet grants and clinic consent. That is a separate design, with its own migration, canary and performance budget. It is tracked in `docs/REMAINING_WORK.md`.
+
 ## Remaining stages
 | Step | Work | Risk control |
 |---|---|---|
-| 2d | Switch the policy to **deny by default** for the runtime role (require a tenant or an explicit `app.scope` set by owner and worker paths) | Needs owner and system scopes on every non-clinic path. Roll out behind a flag with a canary. |
+| 2d | Deny by default for the runtime role | **Not implemented by decision** (see above); replaced by the startup role check and the BOLA sweep. |
 | 2e | Owner-side RLS (`app.user_id`) for pets and records | Complex (households, grants, consent). Evaluate after 2d. |

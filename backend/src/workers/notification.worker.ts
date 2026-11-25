@@ -6,6 +6,7 @@ import type { Job } from 'bullmq';
 import { PrismaService } from '../infrastructure/database/prisma.service';
 import { emailLayout, EmailService } from '../infrastructure/email/email.service';
 import { PushService } from '../infrastructure/email/push.service';
+import { isAllowedPushEndpoint } from '../common/utils/push-endpoint';
 import { SmsService } from '../infrastructure/email/sms.service';
 import { QUEUES, workerConcurrency } from '../infrastructure/queues/queue-names';
 import { MailerService } from '../infrastructure/email/mailer.service';
@@ -48,6 +49,11 @@ export class DeliveryService {
       const alreadySent = new Set(await this.redis.smembers(sentKey).catch(() => [] as string[]));
       for (const s of n.user.pushSubscriptions) {
         if (alreadySent.has(s.id)) continue;
+        // Rows stored before endpoint validation may point anywhere (SSRF): drop them instead of sending.
+        if (!isAllowedPushEndpoint(s.endpoint)) {
+          await this.prisma.pushSubscription.delete({ where: { id: s.id } }).catch(() => undefined);
+          continue;
+        }
         try {
           await this.push.send(s, { title: n.title, body: n.body, url: n.link ?? '/' });
           await this.redis.multi().sadd(sentKey, s.id).expire(sentKey, 86_400).exec().catch(() => undefined);
