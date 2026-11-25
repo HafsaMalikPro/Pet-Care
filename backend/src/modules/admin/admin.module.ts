@@ -50,7 +50,7 @@ class AssignTierDto {
   @ApiPropertyOptional({ description: 'Duration in months; omit for an open-ended assignment' }) @IsOptional() @IsInt() @Min(1) @Max(120) months?: number;
 }
 class StatusQuery extends PaginationQueryDto { @ApiPropertyOptional() @IsOptional() @IsString() status?: string; }
-class AuditQuery extends PaginationQueryDto { @ApiPropertyOptional() @IsOptional() @IsString() action?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityType?: string; @ApiPropertyOptional() @IsOptional() @IsUUID() actorId?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityId?: string; }
+class AuditQuery extends PaginationQueryDto { @ApiPropertyOptional({ description: 'Keyset cursor from meta.nextCursor (page is then ignored; meta.total is -1)' }) @IsOptional() @IsString() @MaxLength(200) cursor?: string; @ApiPropertyOptional() @IsOptional() @IsString() action?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityType?: string; @ApiPropertyOptional() @IsOptional() @IsUUID() actorId?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityId?: string; }
 class SettingDto { @ApiProperty() @IsDefined() value: unknown; }
 class FlagDto { @ApiProperty() @IsBoolean() enabled: boolean; }
 class ArticleDto {
@@ -78,6 +78,7 @@ const rangeOf = (q: RangeQuery) => ({ from: q.from ? new Date(q.from) : new Date
 class AdminController {
   constructor(private readonly svc: AdminService, private readonly content: ContentService, private readonly support: SupportService, private readonly tiers: SubscriptionsService) {}
   @Get('analytics') @RequirePermissions('platform:analytics.view') analytics(@Query() q: RangeQuery) { return this.svc.analytics(rangeOf(q)); }
+  @Get('queues') @RequirePermissions('platform:analytics.view') queues() { return this.svc.queueStats(); }
 
   @Get('users') @RequirePermissions('platform:users.manage') users(@Query() q: UsersQuery) { return this.svc.users(q); }
   @Get('users/:id') @RequirePermissions('platform:users.manage') user(@Param('id', UUID) id: string) { return this.svc.user(id); }

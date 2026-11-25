@@ -25,6 +25,7 @@ export const OPERATION_SUMMARIES: Record<string, string> = {
   // Health
   'GET /health/live': 'Liveness probe: the process is running',
   'GET /health/ready': 'Readiness probe: database and Redis are reachable',
+  'GET /health/workers': 'Background workers: number of live worker processes (503 when none)',
   // Notifications
   'GET /notifications': 'List the user’s in-app notifications',
   'GET /notifications/unread-count': 'Number of unread notifications',
@@ -299,6 +300,7 @@ export const OPERATION_SUMMARIES: Record<string, string> = {
   'DELETE /assistant/conversations/{id}': 'Delete an assistant conversation',
   // Platform admin
   'GET /admin/analytics': 'Admin: platform metrics',
+  'GET /admin/queues': 'Admin: background queue depth and recent failed jobs',
   'GET /admin/users': 'Admin: search users',
   'GET /admin/users/{id}': 'Admin: user detail',
   'POST /admin/users/{id}/status': 'Admin: suspend or reactivate a user (step-up required)',

@@ -29,10 +29,13 @@ export interface TestUser {
 export async function registerUser(app: INestApplication, opts: { verified?: boolean; prefix?: string } = {}): Promise<TestUser> {
   const email = uniqueEmail(opts.prefix);
   const password = 'Sup3rSecretPass';
-  const res = await request(app.getHttpServer()).post('/api/v1/auth/register').send({ email, password, firstName: 'Test', lastName: 'User', timezone: 'Europe/London', acceptTerms: true }).expect(201);
-  const user = { id: res.body.data.user.id, email, token: res.body.data.accessToken, password };
-  if (opts.verified !== false) await app.get(PrismaService).user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
-  return user;
+  await request(app.getHttpServer()).post('/api/v1/auth/register').send({ email, password, firstName: 'Test', lastName: 'User', timezone: 'Europe/London', acceptTerms: true }).expect(202);
+  const prisma = app.get(PrismaService);
+  const { id } = await prisma.user.findUniqueOrThrow({ where: { email }, select: { id: true } });
+  if (opts.verified !== false) await prisma.user.update({ where: { id }, data: { emailVerifiedAt: new Date() } });
+  // Registration creates no session (no enumeration); sign in like a real user.
+  const login = await request(app.getHttpServer()).post('/api/v1/auth/login').send({ email, password }).expect(200);
+  return { id, email, token: login.body.data.accessToken, password };
 }
 
 export const auth = (u: { token: string }) => ({ Authorization: `Bearer ${u.token}` });

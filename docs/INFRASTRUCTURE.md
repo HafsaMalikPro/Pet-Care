@@ -64,6 +64,25 @@ Exact prices change and must be checked with providers before purchase. This doc
 
 The web app holds no secrets. Everything on Vercel is public by design (`NEXT_PUBLIC_*`) or a URL.
 
+## Sizing and operations (added 2026-11-25)
+- **Connection budget:** every API and worker process opens up to `DATABASE_POOL_SIZE` connections (default 10). Keep
+  `(API instances + worker instances) × DATABASE_POOL_SIZE` below PostgreSQL `max_connections` minus ~20 for migrations, backups and
+  admin sessions. Example: 3 API + 1 worker at 10 each = 40 of a 100-connection server. Beyond a few instances, put PgBouncer
+  (transaction mode) in front. `statement_timeout` 30 s and `idle_in_transaction_session_timeout` 60 s are applied per connection;
+  also set them on the runtime role as a backstop (`ALTER ROLE petcare_app SET statement_timeout = '30s'`).
+- **Slow queries:** the API logs queries slower than `SLOW_QUERY_MS` (500 ms) with SQL shape only; also enable
+  `log_min_duration_statement` and `pg_stat_statements` on the server.
+- **HTTP timeouts:** request 60 s, headers 20 s, keep-alive 65 s; set Nginx `proxy_read_timeout` ≥ 60 s and `keepalive_timeout` < 65 s.
+- **Scaling out:** the API is stateless (sessions in PostgreSQL; rate limits, auth cache, socket tickets and public cache in Redis).
+  Run 2+ instances behind Nginx. Socket.IO needs sticky sessions for the polling transport, or WebSocket-only transport; the per-user
+  socket cap is per instance.
+- **Workers:** scale independently of the API. Per-queue concurrency via `WORKER_CONCURRENCY_<QUEUE>`. Monitor `GET /health/workers`
+  (503 when no worker has beaten in 45 s) and `GET /admin/queues` (depth and recent failures; failed jobs kept 30 days / 10,000).
+- **Redis:** `maxmemory-policy noeviction` (BullMQ), AOF on. Only bounded data lives there: queues (bounded retention), rate-limit
+  counters, 30 s auth-cache entries, the public cache (catalogs and articles only; free-text searches are never cached).
+- **TRUST_PROXY** must be set explicitly in production (1 behind Nginx); the API refuses to start without it.
+- **Measured capacity:** none for production yet. See `docs/LOAD_TEST_RESULTS.md` (local laptop only).
+
 ## Nginx on `api.<domain>` (essentials; not yet validated on the VPS)
 ```nginx
 server {
@@ -93,6 +112,9 @@ With one API instance, Socket.IO needs no sticky sessions. With several instance
 ## Cloudflare R2
 - One private bucket per environment (`petcare-staging`, `petcare-prod`); no public bucket URL or custom public domain.
 - API token: *Object Read & Write*, restricted to that bucket.
+- Lifecycle rule (required): delete objects under `quarantine/` after 1 day, and abort incomplete multipart uploads after 1 day.
+  Uploads land in `quarantine/` and are copied to immutable `final-…` keys after verification (SEC-01). Step-by-step test-bucket
+  setup: `docs/R2_SETUP.md`.
 - Bucket CORS: `AllowedOrigins: ["https://app.<domain>"]`, `AllowedMethods: ["PUT", "GET"]`, `AllowedHeaders: ["content-type"]`, `ExposeHeaders: ["etag"]`, `MaxAgeSeconds: 3600`.
 - Verification before go-live: `R2_TEST_ENDPOINT=… R2_TEST_BUCKET=petcare-staging R2_TEST_ACCESS_KEY_ID=… R2_TEST_SECRET_ACCESS_KEY=… pnpm --filter backend test:r2` (presigned PUT and GET, multipart, tamper rejection, delete). **Status: not run; no credentials available yet.**
 

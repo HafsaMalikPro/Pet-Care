@@ -23,3 +23,8 @@ frontend/test-results
 frontend/playwright-report
 .DS_Store
 * 2.*
+
+# load test (generated access tokens for synthetic users)
+loadtest/tokens.json
+loadtest/*.csv
+loadtest/summary-*.json

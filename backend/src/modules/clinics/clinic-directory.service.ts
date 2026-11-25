@@ -6,6 +6,7 @@ import { toMinutes, zonedDateParts } from '../../common/utils/time';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { StorageService } from '../../infrastructure/storage/storage.service';
 import { AvailabilityService } from '../scheduling/availability.service';
+import { PublicCacheService } from '../../infrastructure/redis/public-cache.service';
 
 export interface DirectoryQuery {
   q?: string;
@@ -28,11 +29,19 @@ export interface DirectoryQuery {
 }
 
 const PUBLIC_STATUSES = ['VERIFIED'] as const;
+/** Upper bound on clinics considered per search; refine the query beyond this (keeps a single search bounded). */
+const DIRECTORY_MAX_CANDIDATES = 2_000;
+/** "Next available" hint on listings is cached briefly (PERF-08); booking always uses live availability. */
+const NEXT_AVAILABLE_TTL_SECONDS = 60;
 
 /** Public clinic & doctor discovery (Part 6). Verified clinics are clearly distinguished from unverified listings. */
 @Injectable()
 export class ClinicDirectoryService {
-  constructor(private readonly prisma: PrismaService, private readonly availability: AvailabilityService, private readonly storage: StorageService) {}
+  constructor(private readonly prisma: PrismaService, private readonly availability: AvailabilityService, private readonly storage: StorageService, private readonly cache: PublicCacheService) {}
+
+  private nextAvailableCached(clinicId: string) {
+    return this.cache.wrap(`clinic-next-available:${clinicId}`, NEXT_AVAILABLE_TTL_SECONDS, () => this.availability.nextAvailable(clinicId, 14));
+  }
 
   private async imageUrl(key: string | null) {
     return key ? (await this.storage.getDownloadUrl(key, 'image', 'image/*')).url : null;
@@ -43,9 +52,13 @@ export class ClinicDirectoryService {
       closedAt: null,
       verificationStatus: q.includeUnverified ? { in: ['VERIFIED', 'PENDING', 'UNDER_REVIEW'] } : { in: [...PUBLIC_STATUSES] },
       ...(q.country ? { country: q.country.toUpperCase() } : {}),
-      ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { description: { contains: q.q, mode: 'insensitive' } }, { branches: { some: { city: { contains: q.q, mode: 'insensitive' } } } }] } : {}),
       ...(q.city ? { branches: { some: { city: { equals: q.city, mode: 'insensitive' }, isActive: true } } } : {}),
-      ...(q.emergency ? { OR: [{ emergencyServices: true }, { branches: { some: { emergencyAvailable: true } } }] } : {}),
+      // Text search and the emergency filter are both OR groups: combine them with AND (previously the emergency
+      // filter's OR overwrote the text search's).
+      AND: [
+        ...(q.q ? [{ OR: [{ name: { contains: q.q, mode: 'insensitive' as const } }, { description: { contains: q.q, mode: 'insensitive' as const } }, { branches: { some: { city: { contains: q.q, mode: 'insensitive' as const } } } }] }] : []),
+        ...(q.emergency ? [{ OR: [{ emergencyServices: true }, { branches: { some: { emergencyAvailable: true } } }] }] : []),
+      ],
       ...(q.minRating ? { ratingAverage: { gte: q.minRating } } : {}),
       ...(q.specialty ? { doctors: { some: { isActive: true, specializations: { some: { name: { contains: q.specialty, mode: 'insensitive' } } } } } } : {}),
       services: {
@@ -70,19 +83,26 @@ export class ClinicDirectoryService {
       ids = [...distance.keys()];
     }
     const fullWhere: Prisma.ClinicWhereInput = ids ? { AND: [where, { id: { in: ids } }] } : where;
-    let rows = await this.prisma.clinic.findMany({
-      where: fullWhere,
+    // Phase 1 (PERF-03): order and filter IDs only (plus opening hours when "open now" is requested), so memory and
+    // transfer stay small however many clinics match. Phase 2 loads the full listing for the requested page only.
+    const order: Prisma.ClinicOrderByWithRelationInput[] = [{ verificationStatus: 'asc' }, { ratingAverage: 'desc' }, { name: 'asc' }];
+    const candidates: { id: string }[] = q.openNow
+      ? (await this.prisma.clinic.findMany({ where: fullWhere, orderBy: order, take: DIRECTORY_MAX_CANDIDATES, select: { id: true, branches: { where: { isActive: true }, select: { timezone: true, openingHours: true } } } }))
+          .filter((c) => c.branches.some((b) => this.isOpen(b.openingHours, b.timezone)))
+      : await this.prisma.clinic.findMany({ where: fullWhere, orderBy: order, take: DIRECTORY_MAX_CANDIDATES, select: { id: true } });
+    let orderedIds = candidates.map((c) => c.id);
+    if (ids) orderedIds = orderedIds.sort((a, b) => (distance.get(a) ?? 0) - (distance.get(b) ?? 0));
+    const total = orderedIds.length;
+    const pageIds = orderedIds.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
+    const position = new Map(pageIds.map((id, i) => [id, i]));
+    const pageRows = (await this.prisma.clinic.findMany({
+      where: { id: { in: pageIds } },
       include: {
         branches: { where: { isActive: true }, include: { openingHours: true }, orderBy: { isMain: 'desc' } },
         services: { where: { isActive: true }, select: { price: true, category: true, name: true, supportedSpecies: true } },
         doctors: { where: { isActive: true }, select: { id: true, specializations: { select: { name: true } } } },
       },
-      orderBy: [{ verificationStatus: 'asc' }, { ratingAverage: 'desc' }, { name: 'asc' }],
-    });
-    if (q.openNow) rows = rows.filter((c) => c.branches.some((b) => this.isOpen(b.openingHours, b.timezone)));
-    if (ids) rows.sort((a, b) => (distance.get(a.id) ?? 0) - (distance.get(b.id) ?? 0));
-    const total = rows.length;
-    const pageRows = rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize);
+    })).sort((a, b) => position.get(a.id)! - position.get(b.id)!);
     const data = await Promise.all(pageRows.map(async (c) => {
       const prices = c.services.map((s) => s.price.toNumber());
       const main = c.branches[0];
@@ -97,7 +117,7 @@ export class ClinicDirectoryService {
         specialties: [...new Set(c.doctors.flatMap((d) => d.specializations.map((s) => s.name)))].slice(0, 6),
         serviceCategories: [...new Set(c.services.map((s) => s.category))],
         species: [...new Set(c.services.flatMap((s) => s.supportedSpecies))],
-        nextAvailable: await this.availability.nextAvailable(c.id, 14),
+        nextAvailable: await this.nextAvailableCached(c.id),
       };
     }));
     return paginate(data, total, q);

@@ -2,6 +2,17 @@
 
 References: OWASP API Security Top 10 (2023) and OWASP ASVS 4.0 (Level 2 as the target). No system is "unhackable". This document lists what is enforced, how it is tested, and what remains open.
 
+## Changes on 2026-11-25 (details and tests: `docs/SECURITY_AUDIT.md`)
+- **Uploads:** URLs are issued only for `quarantine/` keys; bytes are snapshotted server-side to an immutable key *before*
+  verification, so a verified file cannot be swapped (pet photos and clinic documents too). ClamAV errors fail closed.
+- **Sessions:** refreshes are serialized across browser tabs; server-side refresh-token reuse detection is unchanged (strict).
+- **Sign-in:** lockout per (account, IP) plus an account-wide threshold; TOTP codes are single-use; MFA setup/disable, and account
+  deletion without a password, need recent re-authentication; Google linking clears credentials of unverified accounts.
+- **Abuse:** per-user rate limits for signed-in traffic plus a per-IP ceiling; geocoding validated, cached and provider-paced;
+  WebSocket Origin check, per-user socket cap, no socket cookie auth in production; `TRUST_PROXY` explicit in production.
+- **Data:** HKDF-derived, versioned encryption with key rotation (`DATA_ENCRYPTION_KEY_PREVIOUS`); unsigned clinical drafts never
+  persist in the browser after sign-out; AI assistant fails closed and discloses what it sends.
+
 ## Implemented controls
 | Area | Implementation |
 |---|---|
@@ -61,16 +72,12 @@ References: OWASP API Security Top 10 (2023) and OWASP ASVS 4.0 (Level 2 as the 
 ## Dependency status (last `pnpm audit`: 2026-11-24)
 Upgraded: `next` 16.1.7 → 16.4.6 (fixed critical RCE, middleware-bypass, SSRF and XSS advisories), `nodemailer` 7 → 10.6.1, `vitest` → 4.1.12, `@nestjs/cli` → 11.0.24. The Anthropic SDK's optional zod peer is pinned to ≥ 4.6.6 via a pnpm override.
 
-**Accepted (not reachable with untrusted input):**
-- `zod` (frontend, client-side form validation only).
-- `deepmerge-ts` and `effect` (Prisma CLI config loader; fix requires Prisma 7).
-- `glob` and `minimatch` (`@nestjs/cli` dev tooling).
+**Resolved 2026-11-25:** `pnpm audit` reports **0 vulnerabilities**. The frontend moved to zod 4.6.7; `effect`, `deepmerge-ts` (Prisma CLI), `glob` and `minimatch` (`@nestjs/cli`) are pinned to patched releases through `overrides` in `pnpm-workspace.yaml` (Prisma validate/generate/migrate, Nest build and all tests verified after the change).
 
 ## Known gaps and risks
 - **R2 compatibility is not yet proven against a real bucket.** The checksum configuration is unit-tested offline, and `pnpm --filter backend test:r2` performs a live round trip, but no R2 credentials were available, so it has not been run.
-- **RLS is stage 1.** Policies cover 9 tables, are permissive when no tenant is set, and are adopted on a subset of read paths. They are inert for superuser connections, so production must use the restricted role. Stage 2 is in `docs/RLS.md`.
-- **Account enumeration at registration:** `POST /auth/register` returns 409 for existing emails (rate-limited). A fully enumeration-safe sign-up needs an email-confirmation-first flow (UX change).
-- The web CSP allows `'unsafe-inline'` scripts (Next.js bootstrap); nonce-based CSP would force dynamic rendering.
+- **RLS is stage 2 (2a–2c), not deny-by-default.** Every clinic-scoped request sets the tenant on every query; 31 tables carry policies. Without a tenant (owner, platform, worker paths) policies still allow all rows; those paths rely on application authorization. Stage 2d/2e are in `docs/RLS.md`. RLS is inert for superuser connections, so production must use the restricted role.
+- **CSP uses `'strict-dynamic'`:** scripts created by already-trusted code run; injected markup cannot. Application code is kept free of script-producing DOM sinks by `frontend/src/lib/dom-sinks.test.ts`. Styles keep `'unsafe-inline'` (cannot execute code).
 - Clinic invoice voids don't require step-up (audited and permission-gated).
 - No WAF, bot detection or DAST in CI. No metrics or alerting yet (see `docs/OPERATIONS.md`).
 - A step-up marker lives in Redis: if Redis is flushed, users simply re-confirm.

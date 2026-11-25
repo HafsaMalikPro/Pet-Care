@@ -319,13 +319,11 @@ enum CareTaskType {
   OTHER
 }
 
+// Invoices are documents only: PetCare does not process or record payments.
 enum InvoiceStatus {
   DRAFT
   ISSUED
-  PARTIALLY_PAID
-  PAID
   VOID
-  REFUNDED
 }
 
 enum InvoiceItemType {
@@ -334,29 +332,6 @@ enum InvoiceItemType {
   MEDICATION
   LABORATORY
   OTHER
-}
-
-enum PaymentMethod {
-  CARD_ONLINE
-  CARD_TERMINAL
-  CASH
-  BANK_TRANSFER
-  OTHER
-}
-
-enum PaymentStatus {
-  PENDING
-  SUCCEEDED
-  FAILED
-  CANCELLED
-  REFUNDED
-  PARTIALLY_REFUNDED
-}
-
-enum RefundStatus {
-  PENDING
-  SUCCEEDED
-  FAILED
 }
 
 enum InventoryCategory {
@@ -392,7 +367,6 @@ enum NotificationCategory {
   MEDICATION
   LABORATORY
   PRESCRIPTION
-  PAYMENT
   CAREGIVER
   FOLLOW_UP
   CARE
@@ -437,10 +411,9 @@ enum PlanAudience {
   CLINIC
 }
 
+// Admin-assigned access tiers only; there is no billing lifecycle.
 enum SubscriptionStatus {
-  TRIALING
   ACTIVE
-  PAST_DUE
   CANCELLED
   EXPIRED
 }
@@ -632,6 +605,8 @@ model EmailVerification {
   tokenHash String    @unique
   expiresAt DateTime
   usedAt    DateTime?
+  /// Re-registration of an unverified address: the credentials verification will apply (argon2id hash).
+  pendingPasswordHash String?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   user      User      @relation(fields: [userId], references: [id])
@@ -2173,8 +2148,6 @@ model Invoice {
   discountTotal  Decimal       @default(0) @db.Decimal(12, 2)
   taxTotal       Decimal       @default(0) @db.Decimal(12, 2)
   total          Decimal       @default(0) @db.Decimal(12, 2)
-  amountPaid     Decimal       @default(0) @db.Decimal(12, 2)
-  amountRefunded Decimal       @default(0) @db.Decimal(12, 2)
   notes          String?
   issuedAt       DateTime?
   dueAt          DateTime?
@@ -2186,7 +2159,6 @@ model Invoice {
   appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
   consultation   Consultation? @relation(fields: [consultationId], references: [id])
   items          InvoiceItem[]
-  payments       Payment[]
 
   @@unique([clinicId, number])
   @@index([clinicId, status])
@@ -2214,62 +2186,6 @@ model InvoiceItem {
 
   @@index([invoiceId])
   @@map("invoice_items")
-}
-
-model Payment {
-  id             String               @id @default(uuid()) @db.Uuid
-  invoiceId      String               @db.Uuid
-  clinicId       String               @db.Uuid
-  amount         Decimal              @db.Decimal(12, 2)
-  currency       String
-  method         PaymentMethod
-  provider       String?
-  providerRef    String?
-  status         PaymentStatus        @default(PENDING)
-  paidAt         DateTime?
-  recordedById   String?              @db.Uuid
-  idempotencyKey String?              @unique
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
-  invoice        Invoice              @relation(fields: [invoiceId], references: [id])
-  refunds        Refund[]
-  transactions   PaymentTransaction[]
-
-  @@index([invoiceId])
-  @@index([provider, providerRef])
-  @@map("payments")
-}
-
-model Refund {
-  id          String       @id @default(uuid()) @db.Uuid
-  paymentId   String       @db.Uuid
-  amount      Decimal      @db.Decimal(12, 2)
-  reason      String
-  status      RefundStatus @default(PENDING)
-  providerRef String?
-  createdById String       @db.Uuid
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  payment     Payment      @relation(fields: [paymentId], references: [id])
-
-  @@map("refunds")
-}
-
-model PaymentTransaction {
-  id          String   @id @default(uuid()) @db.Uuid
-  paymentId   String?  @db.Uuid
-  provider    String
-  type        String
-  providerRef String?
-  amount      Decimal? @db.Decimal(12, 2)
-  status      String
-  raw         Json?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  payment     Payment? @relation(fields: [paymentId], references: [id])
-
-  @@index([provider, providerRef])
-  @@map("payment_transactions")
 }
 
 model InventoryItem {
@@ -2529,66 +2445,40 @@ model OutboxEvent {
 // ─────────────────────────── Subscriptions ───────────────────────────
 
 model SubscriptionPlan {
-  id                     String         @id @default(uuid()) @db.Uuid
-  code                   String         @unique
-  name                   String
-  audience               PlanAudience
-  description            String
-  priceMonthly           Decimal        @db.Decimal(10, 2)
-  priceYearly            Decimal        @db.Decimal(10, 2)
-  currency               String         @default("USD")
-  entitlements           Json
-  features               String[]
-  isActive               Boolean        @default(true)
-  sortOrder              Int            @default(0)
-  providerPriceMonthlyId String?
-  providerPriceYearlyId  String?
-  createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
-  subscriptions          Subscription[]
+  id            String         @id @default(uuid()) @db.Uuid
+  code          String         @unique
+  name          String
+  audience      PlanAudience
+  description   String
+  entitlements  Json
+  features      String[]
+  isActive      Boolean        @default(true)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
 
   @@map("subscription_plans")
 }
 
 model Subscription {
-  id                     String                @id @default(uuid()) @db.Uuid
-  planId                 String                @db.Uuid
-  userId                 String?               @db.Uuid
-  clinicId               String?               @db.Uuid
-  status                 SubscriptionStatus
-  interval               String                @default("month")
-  currentPeriodStart     DateTime
-  currentPeriodEnd       DateTime
-  cancelAtPeriodEnd      Boolean               @default(false)
-  cancelledAt            DateTime?
-  provider               String?
-  providerSubscriptionId String?               @unique
-  createdAt              DateTime              @default(now())
-  updatedAt              DateTime              @updatedAt
-  plan                   SubscriptionPlan      @relation(fields: [planId], references: [id])
-  invoices               SubscriptionInvoice[]
-  events                 SubscriptionEvent[]
+  id                 String              @id @default(uuid()) @db.Uuid
+  planId             String              @db.Uuid
+  userId             String?             @db.Uuid
+  clinicId           String?             @db.Uuid
+  status             SubscriptionStatus
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelledAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  plan               SubscriptionPlan    @relation(fields: [planId], references: [id])
+  events             SubscriptionEvent[]
 
   @@index([userId])
   @@index([clinicId])
   @@index([planId])
   @@map("subscriptions")
-}
-
-model SubscriptionInvoice {
-  id             String       @id @default(uuid()) @db.Uuid
-  subscriptionId String       @db.Uuid
-  amount         Decimal      @db.Decimal(10, 2)
-  currency       String
-  status         String
-  periodStart    DateTime
-  periodEnd      DateTime
-  providerRef    String?      @unique
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
-
-  @@map("subscription_invoices")
 }
 
 model SubscriptionEvent {
@@ -2704,6 +2594,7 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
   @@index([clinicId, createdAt])
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
   @@map("audit_logs")
 }
 
@@ -2742,22 +2633,6 @@ model IntegrationAccount {
 
   @@unique([clinicId, provider])
   @@map("integration_accounts")
-}
-
-model WebhookEvent {
-  id          String    @id @default(uuid()) @db.Uuid
-  provider    String
-  eventId     String
-  type        String
-  payload     Json
-  status      String    @default("RECEIVED")
-  error       String?
-  processedAt DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-
-  @@unique([provider, eventId])
-  @@map("webhook_events")
 }
 
 model IdempotencyKey {

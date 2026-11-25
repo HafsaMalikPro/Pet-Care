@@ -10,6 +10,7 @@ import { CLINIC_PERMISSIONS, IS_PUBLIC, PLATFORM_PERMISSIONS, REQUIRE_STEP_UP, R
 import { AppError, Errors } from '../errors';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AccessService } from '../../modules/permissions/access.service';
+import { AuthCacheService } from '../../modules/permissions/auth-cache.service';
 import { COOKIE } from '../../modules/auth/auth.cookies';
 import { REDIS } from '../../infrastructure/redis/redis.module';
 import { stepUpKey } from '../authz/step-up';
@@ -37,6 +38,7 @@ export class AuthGuard implements CanActivate {
     private readonly access: AccessService,
     private readonly config: ConfigService,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly authCache: AuthCacheService,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -97,23 +99,30 @@ export class AuthGuard implements CanActivate {
     } catch {
       throw new AppError('TOKEN_INVALID', 'Session expired. Please sign in again.', 401);
     }
-    const session = await this.prisma.userSession.findUnique({
-      where: { id: claims.sid },
-      select: { revokedAt: true, expiresAt: true, userId: true, user: { select: { id: true, email: true, status: true, emailVerifiedAt: true, isDemo: true, mfaEnabled: true } } },
+    // Session + user + roles, cached per session for a few seconds and invalidated on every access-reducing change
+    // (revocation, suspension, role change, …: see AuthCacheService). The JWT `sub` scopes the cache entry, and the
+    // loaded session must belong to it.
+    const p = await this.authCache.cached(claims.sub, `s:${claims.sid}`, async () => {
+      const session = await this.prisma.userSession.findUnique({
+        where: { id: claims.sid },
+        select: { revokedAt: true, expiresAt: true, userId: true, user: { select: { id: true, email: true, status: true, emailVerifiedAt: true, isDemo: true, mfaEnabled: true } } },
+      });
+      if (!session || session.revokedAt || session.userId !== claims.sub || session.user.status !== 'ACTIVE') return null;
+      return {
+        id: session.user.id, email: session.user.email, expiresAt: session.expiresAt.getTime(), emailVerified: Boolean(session.user.emailVerifiedAt),
+        isDemo: session.user.isDemo, mfaEnabled: session.user.mfaEnabled, roles: await this.access.platformRoles(session.user.id),
+      };
     });
-    if (!session || session.revokedAt || session.expiresAt < new Date() || session.userId !== claims.sub || session.user.status !== 'ACTIVE') {
-      throw new AppError('SESSION_REVOKED', 'Session ended. Please sign in again.', 401);
-    }
-    const roles = await this.access.platformRoles(session.user.id);
+    if (!p || p.expiresAt < Date.now()) throw new AppError('SESSION_REVOKED', 'Session ended. Please sign in again.', 401);
     return {
-      id: session.user.id,
-      email: session.user.email,
+      id: p.id,
+      email: p.email,
       sessionId: claims.sid,
-      emailVerified: Boolean(session.user.emailVerifiedAt),
-      platformRoles: roles,
-      permissions: permissionsForRoles(roles),
-      isDemo: session.user.isDemo,
-      mfaEnabled: session.user.mfaEnabled,
+      emailVerified: p.emailVerified,
+      platformRoles: p.roles,
+      permissions: permissionsForRoles(p.roles),
+      isDemo: p.isDemo,
+      mfaEnabled: p.mfaEnabled,
     };
   }
 }

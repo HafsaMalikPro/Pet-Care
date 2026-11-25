@@ -80,6 +80,7 @@ export default function AssistantPage() {
           <div className="border-t p-3">
             {send.error && <InlineAlert tone="danger" className="mb-2">{errorMessage(send.error)}</InlineAlert>}
             <div className="flex gap-2"><Textarea rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} placeholder="Ask about your pet’s care or records…" maxLength={4000} aria-label="Message" /><Button onClick={() => submit()} loading={send.isPending} disabled={!input.trim()} aria-label="Send"><Send /></Button></div>
+            {petId && <p className="mt-2 text-[11px] text-muted-foreground" role="note" data-testid="assistant-privacy-note">Because you chose a pet, its basic profile and a summary of its records (allergies, conditions, vaccinations, prescriptions, recent consultations and lab results) are sent to the external AI service to answer your questions. Choose “No pet context” to share nothing about your pet.</p>}
             <p className="mt-2 text-[11px] text-muted-foreground">In an emergency, call your vet or an emergency clinic immediately. The assistant’s answers are never added to your pet’s medical record.</p>
           </div>
         </Card>

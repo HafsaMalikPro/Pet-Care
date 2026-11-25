@@ -22,6 +22,7 @@ import { clinicKeys, useClinic } from '@/features/clinic/context';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { fmtDateTime, petAge } from '@/lib/format';
 import { titleCase } from '@/lib/utils';
+import { readDraft, removeDraft, writeDraft } from '@/lib/clinical-drafts';
 
 const FIELDS = [
   ['chiefComplaint', 'Chief complaint', 1], ['historyOfPresentIllness', 'History of present illness', 3], ['previousHistory', 'Previous medical history', 2],
@@ -43,7 +44,6 @@ interface Consultation extends Record<FieldKey, string | null> {
   amendments: { id: string; reason: string; authorName: string | null; createdAt: string; previousValue: { field: string; value: string | null } | null; newValue: { field: string; value: string | null } | null }[];
 }
 
-const draftKey = (id: string) => `pc_consult_draft_${id}`;
 const toNotes = (c: Consultation): Notes => ({ ...(Object.fromEntries(FIELDS.map(([k]) => [k, c[k] ?? ''])) as Record<FieldKey, string>), followUpDate: c.followUpDate?.slice(0, 10) ?? '' });
 
 export default function ConsultationPage() {
@@ -64,10 +64,8 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
   const open = c.status === 'IN_PROGRESS';
   const canSign = clinic.can('clinic:clinical.sign');
   const [notes, setNotes] = useState<Notes>(() => {
-    try {
-      const d = JSON.parse(localStorage.getItem(draftKey(c.id)) ?? 'null') as { version: number; notes: Notes } | null;
-      if (d && d.version === c.version && open) return d.notes;
-    } catch { /* ignore */ }
+    const d = readDraft<{ version: number; notes: Notes }>(c.id);
+    if (d && d.version === c.version && open) return d.notes;
     return toNotes(c);
   });
   const version = useRef(c.version);
@@ -78,7 +76,7 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
     try {
       const r = await api.patch<{ version: number }>(`/clinic/consultations/${c.id}`, { version: version.current, ...Object.fromEntries(FIELDS.map(([k]) => [k, n[k] || null])), followUpDate: n.followUpDate || null }, { clinic: true });
       version.current = r.version;
-      try { localStorage.removeItem(draftKey(c.id)); } catch { /* ignore */ }
+      removeDraft(c.id);
       setSave('saved');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'STALE_CONSULTATION') setSave('conflict');
@@ -90,7 +88,7 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
     const next = { ...notes, [k]: v };
     setNotes(next);
     setSave('dirty');
-    try { localStorage.setItem(draftKey(c.id), JSON.stringify({ version: version.current, notes: next })); } catch { /* ignore */ }
+    writeDraft(c.id, { version: version.current, notes: next });
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(next), 1200);
   };

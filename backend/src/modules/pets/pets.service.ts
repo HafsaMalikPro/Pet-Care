@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { AuthUser } from '../../common/authz/auth-user';
 import type { RequestMeta } from '../../common/decorators';
-import { Errors } from '../../common/errors';
+import { AppError, Errors } from '../../common/errors';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../../infrastructure/monitoring/audit.service';
 import { detectMime } from '../../infrastructure/storage/file-signature';
@@ -13,6 +13,9 @@ import { EntitlementsService } from '../subscriptions/entitlements.service';
 import { AllergyDto, ClinicShareDto, ConditionDto, CreatePetDto, EmergencyContactDto, IdentifierDto, InsuranceDto, UpdatePetDto } from './dto/pet.dto';
 import { computeLifeStage } from './life-stage';
 import { asDate } from './pet-utils';
+import { QUARANTINE_PREFIX } from '../medical-documents/document-processing.service';
+
+const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 
 const PROFILE_INCLUDE = {
   species: { select: { id: true, code: true, name: true } },
@@ -165,27 +168,41 @@ export class PetsService {
   // ── Photo (private storage, magic-number verified) ──
   async photoUpload(user: AuthUser, petId: string, mimeType: string, sizeBytes: number) {
     await this.access.assertPet(user, petId, 'OWNER');
-    const key = `pets/${petId}/photo-${randomUUID()}`;
-    return { key, upload: await this.storage.createUpload(key, mimeType, Math.min(sizeBytes, 8 * 1024 * 1024)) };
+    const key = `${QUARANTINE_PREFIX}/pets/${petId}/photo-${randomUUID()}`;
+    return { key, upload: await this.storage.createUpload(key, mimeType, Math.min(sizeBytes, PHOTO_MAX_BYTES)) };
   }
 
   async photoComplete(user: AuthUser, petId: string, key: string) {
     await this.access.assertPet(user, petId, 'OWNER');
-    if (!key.startsWith(`pets/${petId}/photo-`)) throw Errors.badRequest('INVALID_KEY', 'Invalid upload key');
-    const head = await this.storage.headObject(key);
-    if (!head) throw Errors.badRequest('UPLOAD_MISSING', 'Upload not found. Please try again.');
-    const buf = (await this.storage.getObject(key)).subarray(0, 64);
-    const mime = detectMime(buf);
-    if (!mime || !['image/png', 'image/jpeg', 'image/webp'].includes(mime)) {
+    if (!/^[0-9a-f-]{36}$/.test(key.slice(`${QUARANTINE_PREFIX}/pets/${petId}/photo-`.length)) || !key.startsWith(`${QUARANTINE_PREFIX}/pets/${petId}/photo-`)) throw Errors.badRequest('INVALID_KEY', 'Invalid upload key');
+    const uploaded = await this.storage.headObject(key);
+    if (!uploaded) throw Errors.badRequest('UPLOAD_MISSING', 'Upload not found. Please try again.');
+    if (uploaded.size > PHOTO_MAX_BYTES) {
       await this.storage.deleteObject(key);
+      throw new AppError('FILE_TOO_LARGE', 'Photos can be up to 8 MB', 413);
+    }
+    // Snapshot to a key no upload URL was issued for, then verify the snapshot (SEC-01): the uploader cannot swap the
+    // bytes after the check.
+    const finalKey = `pets/${petId}/final-photo-${randomUUID()}`;
+    await this.storage.copyObject(key, finalKey);
+    await this.storage.deleteObject(key);
+    const head = await this.storage.headObject(finalKey);
+    let first = Buffer.alloc(0);
+    for await (const raw of await this.storage.getObjectStream(finalKey)) {
+      first = Buffer.concat([first, Buffer.from(raw as Buffer)]);
+      if (first.length >= 64) break;
+    }
+    const mime = detectMime(first.subarray(0, 64));
+    if (!head || head.size > PHOTO_MAX_BYTES || !mime || !['image/png', 'image/jpeg', 'image/webp'].includes(mime)) {
+      await this.storage.deleteObject(finalKey);
       throw Errors.invalid('INVALID_FILE_TYPE', 'Please upload a PNG, JPEG or WebP image');
     }
     await this.prisma.$transaction([
       this.prisma.petPhoto.updateMany({ where: { petId }, data: { isPrimary: false } }),
-      this.prisma.petPhoto.create({ data: { petId, storageKey: key, mimeType: mime, sizeBytes: head.size, isPrimary: true } }),
-      this.prisma.pet.update({ where: { id: petId }, data: { photoKey: key } }),
+      this.prisma.petPhoto.create({ data: { petId, storageKey: finalKey, mimeType: mime, sizeBytes: head.size, isPrimary: true } }),
+      this.prisma.pet.update({ where: { id: petId }, data: { photoKey: finalKey } }),
     ]);
-    return { photoUrl: await this.photoUrl(key) };
+    return { photoUrl: await this.photoUrl(finalKey) };
   }
 
   // ── Health profile sub-resources (owner-entered; clinic-verified entries cannot be removed by owners) ──

@@ -1,9 +1,9 @@
 'use client';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
+import { MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { safeNext } from '@/lib/safe-redirect';
-import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
@@ -11,28 +11,39 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { InlineAlert } from '@/components/ui/states';
 import { Checkbox } from '@/components/ui/switch';
-import { ME_KEY } from '@/hooks/use-session';
 import { api, errorMessage } from '@/lib/api';
-import type { Me } from '@/types/api';
 
 const schema = z.object({
   firstName: z.string().trim().min(1, 'Required').max(80),
   lastName: z.string().trim().min(1, 'Required').max(80),
   email: z.string().email('Enter a valid email'),
   password: z.string().regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{10,128}$/, 'At least 10 characters with upper-case, lower-case and a number'),
-  acceptTerms: z.literal(true, { errorMap: () => ({ message: 'You must accept the terms to continue' }) }),
+  acceptTerms: z.literal(true, { error: 'You must accept the terms to continue' }),
 });
 type Values = z.infer<typeof schema>;
 
+/**
+ * Registration always answers "check your email" (the API never says whether an address already has an account) and
+ * creates no session: the user verifies their email, then signs in.
+ */
 export default function RegisterPage() {
-  const router = useRouter();
-  const qc = useQueryClient();
   const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm<Values>({ resolver: zodResolver(schema) });
   const signup = useMutation({
-    mutationFn: (v: Values) => api.post<{ user: Me }>('/auth/register', { ...v, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, unitSystem: navigator.language === 'en-US' ? 'IMPERIAL' : 'METRIC' }),
+    mutationFn: (v: Values) => api.post<{ sent: true }>('/auth/register', { ...v, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, unitSystem: navigator.language === 'en-US' ? 'IMPERIAL' : 'METRIC' }),
     meta: { silent: true },
-    onSuccess: ({ user }) => { qc.setQueryData(ME_KEY, user); router.replace(safeNext(new URLSearchParams(window.location.search).get('next'), '/onboarding')!); },
   });
+  if (signup.isSuccess) {
+    const next = safeNext(new URLSearchParams(window.location.search).get('next'), '/onboarding')!;
+    return (
+      <div className="space-y-3" role="status">
+        <MailCheck className="h-8 w-8 text-primary" aria-hidden />
+        <h1 className="text-2xl font-semibold tracking-tight">Check your email</h1>
+        <p className="text-sm text-muted-foreground">We’ve sent a message to <strong className="text-foreground">{signup.variables.email}</strong>. Open the link in it to verify your address, then sign in.</p>
+        <p className="text-sm text-muted-foreground">If you already have a PetCare account, the email explains how to sign in or reset your password instead. Nothing arrived after a few minutes? Check your spam folder.</p>
+        <Button asChild className="w-full" size="lg"><Link href={`/login?next=${encodeURIComponent(next)}`}>Go to sign in</Link></Button>
+      </div>
+    );
+  }
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Create your account</h1>

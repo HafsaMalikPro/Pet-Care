@@ -17,6 +17,15 @@ describe('Database schema integrity and indexes', () => {
     expect(files.filter((f) => !applied.includes(f))).toEqual([]);
   });
 
+  it('contains no payment tables, columns or payment-only enum values (payments are out of scope)', async () => {
+    const tables = await prisma.$queryRaw<{ t: string }[]>`SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND (table_name ~* '(payment|refund|webhook)' OR table_name = 'subscription_invoices')`;
+    expect(tables).toEqual([]);
+    const cols = await prisma.$queryRaw<{ c: string }[]>`SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND column_name ~* '(paid|refund|price(monthly|yearly)|providerprice|providersubscription|cancelatperiodend)'`;
+    expect(cols).toEqual([]);
+    const enums = await prisma.$queryRaw<{ e: string }[]>`SELECT t.typname || '.' || e.enumlabel AS e FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname ~* '(payment|refund)' OR e.enumlabel IN ('PAID', 'PARTIALLY_PAID', 'REFUNDED', 'PARTIALLY_REFUNDED', 'PAYMENT', 'TRIALING', 'PAST_DUE')`;
+    expect(enums).toEqual([]);
+  });
+
   it('creates every index declared in the foreign-key index migration', async () => {
     const sql = readFileSync(join(__dirname, '../../prisma/migrations/20261124121000_foreign_key_indexes/migration.sql'), 'utf8');
     const names = [...sql.matchAll(/CREATE INDEX "([^"]+)"/g)].map((m) => m[1]);
@@ -34,8 +43,8 @@ describe('Database schema integrity and indexes', () => {
     const hot = ['clinic_members.userId', 'household_members.userId', 'pet_access_permissions.userId', 'invoice_items.invoiceId', 'lab_results.orderId', 'invoices.petId', 'reminders.petId', 'messages.senderId', 'conversation_members.userId', 'prescription_items.prescriptionId'];
     const left = unindexed.map((u) => `${u.tbl}.${u.col}`);
     expect(hot.filter((h) => left.includes(h))).toEqual([]);
-    // remaining unindexed FKs are deliberate (tiny reference tables, low-selectivity catalog links, dormant payment tables)
-    expect(left.sort()).toEqual(['appointment_services.serviceId', 'feeding_plans.foodId', 'inventory_items.medicationId', 'payment_transactions.paymentId', 'pets.breedId', 'pets.speciesId', 'prescription_items.medicationId', 'refunds.paymentId', 'reviews.serviceId', 'role_permissions.permissionId', 'subscription_invoices.subscriptionId', 'user_roles.roleId', 'vaccinations.vaccineId']);
+    // remaining unindexed FKs are deliberate (tiny reference tables, low-selectivity catalog links, no payment tables remain)
+    expect(left.sort()).toEqual(['appointment_services.serviceId', 'feeding_plans.foodId', 'inventory_items.medicationId', 'pets.breedId', 'pets.speciesId', 'prescription_items.medicationId', 'reviews.serviceId', 'role_permissions.permissionId', 'user_roles.roleId', 'vaccinations.vaccineId']);
   });
 
   it('lets the planner use the new indexes for the auth guard and access checks', async () => {

@@ -7,6 +7,7 @@ import request from 'supertest';
 import { EmailService } from '../../src/infrastructure/email/email.service';
 import { PrismaService } from '../../src/infrastructure/database/prisma.service';
 import { TenantContext } from '../../src/infrastructure/database/tenant-context';
+import { tenantScope, withoutTenant } from '../../src/infrastructure/database/tenant-scope';
 import { redactUrl } from '../../src/infrastructure/monitoring/logger';
 import { RedisThrottlerStorage } from '../../src/infrastructure/redis/redis-throttler.storage';
 import { StorageService } from '../../src/infrastructure/storage/storage.service';
@@ -75,12 +76,14 @@ describe('Security hardening', () => {
       try {
         const r = await http().get('/api/v1/admin/users').set(auth(admin)).expect(403);
         expect(r.body.error.code).toBe('ADMIN_MFA_REQUIRED');
+        await stepUp(app, admin); // MFA setup requires recent re-authentication (SEC-05)
         const setup = await http().post('/api/v1/auth/mfa/setup').set(auth(admin)).expect(200);
         await http().post('/api/v1/auth/mfa/enable').set(auth(admin)).send({ code: totp(setup.body.data.secret) }).expect(200);
         await http().get('/api/v1/admin/users').set(auth(admin)).expect(200);
         // step-up for MFA users needs the TOTP code as well as the password
         await http().post('/api/v1/auth/step-up').set(auth(admin)).send({ password: admin.password }).expect(401);
-        await http().post('/api/v1/auth/step-up').set(auth(admin)).send({ password: admin.password, mfaCode: totp(setup.body.data.secret) }).expect(200);
+        // next time step: the enable code cannot be replayed (SEC-05)
+        await http().post('/api/v1/auth/step-up').set(auth(admin)).send({ password: admin.password, mfaCode: totp(setup.body.data.secret, Date.now() + 30_000) }).expect(200);
       } finally {
         if (prev === undefined) delete process.env.ADMIN_MFA_REQUIRED; else process.env.ADMIN_MFA_REQUIRED = prev;
       }
@@ -131,6 +134,61 @@ describe('Security hardening', () => {
       // without a tenant context (owner/platform paths) access is unchanged
       const seenUnscoped = await asTenant(null, (tx) => tx.invoice.count({ where: { id: { in: [a.id, b.id] } } }));
       expect(seenUnscoped).toBe(2);
+    });
+
+    it('RLS stage 2: a clinic-scoped request carries its tenant on every query, transaction and batch automatically', async () => {
+      const setting = (c: { $queryRaw: PrismaService['$queryRaw'] }) => c.$queryRaw<{ v: string | null }[]>`SELECT current_setting('app.clinic_id', true) AS v`.then((r) => r[0].v ?? '');
+      const seen = await tenantScope.run({ clinicId: clinicA.clinicId }, async () => ({
+        single: await setting(prisma),
+        interactive: await prisma.$transaction((tx) => setting(tx)),
+        batch: ((await prisma.$transaction([prisma.$queryRaw<{ v: string }[]>`SELECT current_setting('app.clinic_id', true) AS v`])) as { v: string }[][])[0][0].v,
+        // a query made through the root client inside an interactive transaction is wrapped on its own connection
+        nested: await prisma.$transaction(async () => setting(prisma)),
+        escaped: await withoutTenant(() => setting(prisma)),
+      }));
+      expect(seen).toEqual({ single: clinicA.clinicId, interactive: clinicA.clinicId, batch: clinicA.clinicId, nested: clinicA.clinicId, escaped: '' });
+      expect(await setting(prisma)).toBe('');
+      // policies engage with no explicit set_config: only the automatic tenant from the request scope
+      const a = await prisma.invoice.create({ data: { clinicId: clinicA.clinicId, number: `RLS2-A-${Date.now()}`, petId, currency: 'GBP', subtotal: 1, discountTotal: 0, taxTotal: 0, total: 1, createdById: clinicA.admin.id } });
+      const b = await prisma.invoice.create({ data: { clinicId: clinicB.clinicId, number: `RLS2-B-${Date.now()}`, petId, currency: 'GBP', subtotal: 1, discountTotal: 0, taxTotal: 0, total: 1, createdById: clinicB.admin.id } });
+      const visible = await tenantScope.run({ clinicId: clinicA.clinicId }, () => prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL ROLE petcare_rls_probe');
+        return tx.invoice.findMany({ where: { id: { in: [a.id, b.id] } }, select: { id: true } });
+      }));
+      expect(visible.map((x) => x.id)).toEqual([a.id]);
+    });
+
+    it('RLS stage 2c: other clinics’ clinical records need an active FULL grant; writes stay own-clinic; children follow parents', async () => {
+      const pet = await createPet(app, owner, 'Rls2c');
+      const asTenant = <T>(clinicId: string, fn: (tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<T>) =>
+        prisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SET LOCAL ROLE petcare_rls_probe');
+          await tx.$executeRaw`SELECT set_config('app.clinic_id', ${clinicId}, true)`;
+          return fn(tx);
+        });
+      const consB = await prisma.consultation.create({ data: { petId: pet.id, clinicId: clinicB.clinicId, doctorId: clinicB.doctorId, chiefComplaint: 'B visit' } });
+      const invB = await prisma.invoice.create({ data: { clinicId: clinicB.clinicId, number: `RLS2C-${Date.now()}`, petId: pet.id, currency: 'GBP', subtotal: 1, discountTotal: 0, taxTotal: 0, total: 1, createdById: clinicB.admin.id, items: { create: { type: 'OTHER', description: 'x', quantity: 1, unitPrice: 1, lineTotal: 1 } } } });
+      const seesB = () => asTenant(clinicA.clinicId, (tx) => tx.consultation.count({ where: { id: consB.id } }));
+      expect(await seesB()).toBe(0); // no grant
+      const grant = await prisma.medicalRecordAccess.create({ data: { petId: pet.id, clinicId: clinicA.clinicId, scope: 'BASIC', grantedById: owner.id } });
+      expect(await seesB()).toBe(0); // BASIC is not full history
+      await prisma.medicalRecordAccess.update({ where: { id: grant.id }, data: { scope: 'FULL' } });
+      expect(await seesB()).toBe(1); // owner consent: portable record, readable
+      // ...but never writable by clinic A, and the doctor of clinic B still resolves (public directory data)
+      expect((await asTenant(clinicA.clinicId, (tx) => tx.consultation.updateMany({ where: { id: consB.id }, data: { chiefComplaint: 'tampered' } }))).count).toBe(0);
+      expect((await asTenant(clinicA.clinicId, (tx) => tx.consultation.findUnique({ where: { id: consB.id }, include: { doctor: { select: { displayName: true } } } })))?.doctor.displayName).toBeTruthy();
+      await expect(asTenant(clinicA.clinicId, (tx) => tx.consultation.create({ data: { petId: pet.id, clinicId: clinicB.clinicId, doctorId: clinicB.doctorId } }))).rejects.toThrow(/row-level security/i);
+      // child rows follow their parent: B's invoice items are invisible and cannot be added to by A
+      expect(await asTenant(clinicA.clinicId, (tx) => tx.invoiceItem.count({ where: { invoiceId: invB.id } }))).toBe(0);
+      await expect(asTenant(clinicA.clinicId, (tx) => tx.invoiceItem.create({ data: { invoiceId: invB.id, type: 'OTHER', description: 'inject', quantity: 1, unitPrice: 1, lineTotal: 1 } }))).rejects.toThrow(/row-level security/i);
+      expect(await asTenant(clinicB.clinicId, (tx) => tx.invoiceItem.count({ where: { invoiceId: invB.id } }))).toBe(1);
+      // revoked or expired grants close access again
+      await prisma.medicalRecordAccess.update({ where: { id: grant.id }, data: { revokedAt: new Date() } });
+      expect(await seesB()).toBe(0);
+      await prisma.medicalRecordAccess.update({ where: { id: grant.id }, data: { revokedAt: null, expiresAt: new Date(Date.now() - 1000) } });
+      expect(await seesB()).toBe(0);
+      // other clinics' staff lists stay hidden
+      expect(await asTenant(clinicA.clinicId, (tx) => tx.clinicMember.count({ where: { clinicId: clinicB.clinicId } }))).toBe(0);
     });
 
     it('never leaks the tenant setting to other requests on pooled connections, and isolates concurrent tenants', async () => {
@@ -190,7 +248,7 @@ describe('Security hardening', () => {
     });
 
     it('does not leak schema details in error responses', async () => {
-      const r = await http().post('/api/v1/auth/register').send({ email: owner.email, password: 'Copper-Lantern-Fig7', firstName: 'A', lastName: 'B', acceptTerms: true }).expect(409);
+      const r = await http().post('/api/v1/auth/register').send({ email: owner.email, password: 'Copper-Lantern-Fig7', firstName: 'A', lastName: 'B', acceptTerms: 'yes' }).expect(422);
       expect(JSON.stringify(r.body)).not.toMatch(/prisma|constraint|users_email|stack/i);
     });
 

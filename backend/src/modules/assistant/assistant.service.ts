@@ -29,7 +29,8 @@ export class AssistantService {
   private async available() {
     if (!this.llm.enabled) return false;
     const flag = await this.prisma.featureFlag.findUnique({ where: { key: 'ai_assistant' }, select: { enabled: true } });
-    return flag?.enabled ?? true;
+    // Fail closed (SEC-17): sending pet records to an external AI provider needs an explicit, admin-controlled "on".
+    return flag?.enabled ?? false;
   }
 
   async status() {

@@ -28,7 +28,7 @@ describe('Transactional email outbox (no secrets in Redis)', () => {
     const email = uniqueEmail('outbox');
     await request(app.getHttpServer()).post('/api/v1/auth/forgot-password').send({ email: 'nobody@example.com' }).expect(200);
     // a real account so a reset link is generated
-    await request(app.getHttpServer()).post('/api/v1/auth/register').send({ email, password: 'Copper-Lantern-Fig7', firstName: 'Out', lastName: 'Box', acceptTerms: true }).expect(201);
+    await request(app.getHttpServer()).post('/api/v1/auth/register').send({ email, password: 'Copper-Lantern-Fig7', firstName: 'Out', lastName: 'Box', acceptTerms: true }).expect(202);
     await request(app.getHttpServer()).post('/api/v1/auth/forgot-password').send({ email }).expect(200);
     const rows = await prisma.outboundEmail.findMany({ where: { status: 'QUEUED' }, orderBy: { createdAt: 'desc' }, take: 5 });
     expect(rows.length).toBeGreaterThanOrEqual(2); // verification + reset for this user
@@ -39,7 +39,7 @@ describe('Transactional email outbox (no secrets in Redis)', () => {
       const raw = JSON.stringify(job!.data) + JSON.stringify(job!.opts);
       expect(raw).not.toMatch(/token=|https?:\/\/|@|reset|verify/i);
       // encrypted at rest in the database too
-      expect(row.payloadEnc).toMatch(/^v1\./);
+      expect(row.payloadEnc).toMatch(/^v2\./); // current ciphertext format (HKDF-derived key, SEC-15)
       expect(row.payloadEnc).not.toContain(email);
       expect(row.payloadEnc).not.toMatch(/token=/);
     }

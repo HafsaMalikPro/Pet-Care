@@ -27,7 +27,7 @@ export async function waitForEmail(to: string, subject: RegExp, timeoutMs = 30_0
 /** An API client acting as a clinic staff member (bearer token, tenant header). */
 export async function clinicApi(email: string): Promise<{ api: APIRequestContext; clinicId: string; doctorId: string | null }> {
   const anon = await request.newContext({ baseURL: API });
-  const login = await anon.post('/api/v1/auth/login', { data: { email, password: DEMO_PASSWORD } });
+  const login = await apiLogin(anon, '/api/v1/auth/login', { email, password: DEMO_PASSWORD });
   expect(login.ok(), await login.text()).toBeTruthy();
   const body = await login.json();
   const token = body.data.accessToken as string;
@@ -46,8 +46,8 @@ export async function ok<T>(res: Promise<import('@playwright/test').APIResponse>
 export const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * Registers through the real UI. Registration is rate limited (10/min per IP); like a real user, wait and retry
- * when the form reports it, instead of loosening the limit for tests.
+ * Registers through the real UI, verifies the emailed link and signs in, like a real user (registration creates no
+ * session). Registration is rate limited (10/min per IP); wait and retry when the form reports it.
  */
 export async function registerInUi(page: import('@playwright/test').Page, u: { firstName: string; lastName: string; email: string; password: string }) {
   await page.goto('/register');
@@ -59,11 +59,47 @@ export async function registerInUi(page: import('@playwright/test').Page, u: { f
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.getByRole('button', { name: 'Create account' }).click();
     const outcome = await Promise.race([
-      page.waitForURL(/\/onboarding|\/dashboard/, { timeout: 30_000 }).then(() => 'ok' as const),
+      page.getByRole('heading', { name: 'Check your email' }).waitFor({ timeout: 30_000 }).then(() => 'ok' as const),
       page.getByText('Too many requests. Please wait a minute and try again.').waitFor({ timeout: 30_000 }).then(() => 'throttled' as const),
+    ]);
+    if (outcome === 'ok') {
+      const mail = await waitForEmail(u.email, /verify/i);
+      await page.goto(`/verify-email?token=${/token=([^\s&]+)/.exec(mail.text)![1]}`);
+      await page.getByRole('link', { name: 'Sign in' }).click();
+      await signInUi(page, u.email, u.password);
+      await page.waitForURL(/\/onboarding|\/dashboard/, { timeout: 30_000 });
+      return;
+    }
+    await page.waitForTimeout(61_000);
+  }
+  throw new Error('registration stayed rate limited');
+}
+
+/**
+ * Fills and submits the sign-in form already on screen. Sign-in is rate limited (10/min per IP); like a real user,
+ * wait out the limit and retry instead of loosening it for tests.
+ */
+export async function signInUi(page: import('@playwright/test').Page, email: string, password: string) {
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(password);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    const outcome = await Promise.race([
+      page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 }).then(() => 'ok' as const),
+      page.getByText(/Too many requests/i).waitFor({ timeout: 30_000 }).then(() => 'throttled' as const),
     ]);
     if (outcome === 'ok') return;
     await page.waitForTimeout(61_000);
   }
-  throw new Error('registration stayed rate limited');
+  throw new Error('sign-in stayed rate limited');
+}
+
+/** API sign-in that honours the real rate limit (Retry-After) instead of loosening it for tests. */
+export async function apiLogin(api: APIRequestContext, url: string, data: { email: string; password: string }, headers: Record<string, string> = {}) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await api.post(url, { data, headers });
+    if (r.status() !== 429) return r;
+    await new Promise((res) => setTimeout(res, (Number(r.headers()['retry-after'] ?? 30) + 1) * 1000));
+  }
+  throw new Error('sign-in kept being rate limited');
 }

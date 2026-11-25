@@ -30,20 +30,31 @@ describe('Registration', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('creates the account with the browser timezone and goes to onboarding', async () => {
-    const calls = mockApi({ 'POST /auth/register': () => ({ user: { id: 'u1', clinics: [], households: [] } }) });
+  it('submits with the browser timezone, then asks the user to check their email (no sign-in, no redirect)', async () => {
+    const calls = mockApi({ 'POST /auth/register': () => ({ sent: true }) });
     renderWithQuery(<RegisterPage />);
     await fill();
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/onboarding'));
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeTruthy();
+    expect(screen.getByText('erin@example.com')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Go to sign in' }).getAttribute('href')).toBe('/login?next=%2Fonboarding');
+    expect(nav.replace).not.toHaveBeenCalled();
     expect(calls[0].body).toMatchObject({ firstName: 'Erin', lastName: 'Tester', email: 'erin@example.com', acceptTerms: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
-  it('honours a safe return path but never an external one', async () => {
+  it('carries a safe return path to sign-in but never an external one', async () => {
     window.history.replaceState(null, '', '/register?next=https://evil.example');
-    mockApi({ 'POST /auth/register': () => ({ user: { id: 'u1', clinics: [], households: [] } }) });
+    mockApi({ 'POST /auth/register': () => ({ sent: true }) });
     renderWithQuery(<RegisterPage />);
     await fill();
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/onboarding'));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Go to sign in' }).getAttribute('href')).toBe('/login?next=%2Fonboarding'));
+  });
+
+  it('keeps a safe internal return path', async () => {
+    window.history.replaceState(null, '', '/register?next=/book/harbor-view');
+    mockApi({ 'POST /auth/register': () => ({ sent: true }) });
+    renderWithQuery(<RegisterPage />);
+    await fill();
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Go to sign in' }).getAttribute('href')).toBe('/login?next=%2Fbook%2Fharbor-view'));
   });
 
   it('surfaces server validation such as a breached password', async () => {

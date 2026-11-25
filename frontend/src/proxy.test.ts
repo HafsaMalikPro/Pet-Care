@@ -26,3 +26,27 @@ describe('route proxy (UX redirects; the API enforces access)', () => {
     expect(proxy(req('/login?switch=1', 'pc_session=1')).headers.get('location')).toBeNull();
   });
 });
+
+describe('Content-Security-Policy', () => {
+  const policy = (res: Response) => res.headers.get('content-security-policy') ?? '';
+  const scriptSrc = (csp: string) => csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src')) ?? '';
+
+  it('sets a strict nonce-based script policy on pages, without unsafe-inline', () => {
+    const csp = policy(proxy(req('/clinics')));
+    const s = scriptSrc(csp);
+    expect(s).toMatch(/'nonce-[A-Za-z0-9+/]{22}==' 'strict-dynamic'/);
+    expect(s).not.toContain("'unsafe-inline'");
+    for (const d of ["object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'"]) expect(csp).toContain(d);
+  });
+
+  it('uses a fresh nonce on every request and passes it to the renderer', () => {
+    const a = proxy(req('/'));
+    const b = proxy(req('/'));
+    expect(scriptSrc(policy(a))).not.toBe(scriptSrc(policy(b)));
+    // NextResponse.next({ request: { headers } }) forwards overridden request headers via x-middleware-request-*
+    const nonce = a.headers.get('x-middleware-request-x-nonce');
+    expect(nonce).toBeTruthy();
+    expect(policy(a)).toContain(`'nonce-${nonce}'`);
+    expect(a.headers.get('x-middleware-request-content-security-policy')).toBe(policy(a));
+  });
+});

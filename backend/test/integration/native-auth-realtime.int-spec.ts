@@ -6,7 +6,7 @@ import { sha256 } from '../../src/common/utils/crypto';
 import { PrismaService } from '../../src/infrastructure/database/prisma.service';
 import { REDIS } from '../../src/infrastructure/redis/redis.module';
 import { totp } from '../../src/modules/auth/totp';
-import { auth, createTestApp, registerUser, TestUser } from '../utils';
+import { auth, createTestApp, registerUser, stepUp, TestUser } from '../utils';
 
 const setCookies = (r: request.Response) => ((r.headers['set-cookie'] as unknown as string[]) ?? []);
 
@@ -78,10 +78,11 @@ describe('Native client tokens and cross-subdomain realtime', () => {
 
     it('applies the same MFA, credential and lockout rules as the web login', async () => {
       const m = await registerUser(app);
+      await stepUp(app, m); // MFA setup requires recent re-authentication (SEC-05)
       const setup = await http().post('/api/v1/auth/mfa/setup').set(auth(m)).expect(200);
       await http().post('/api/v1/auth/mfa/enable').set(auth(m)).send({ code: totp(setup.body.data.secret) }).expect(200);
       expect((await nativeLogin(m).expect(401)).body.error.code).toBe('MFA_REQUIRED');
-      await nativeLogin(m, { mfaCode: totp(setup.body.data.secret) }).expect(200);
+      await nativeLogin(m, { mfaCode: totp(setup.body.data.secret, Date.now() + 30_000) }).expect(200); // enable code's step is spent
       const victim = await registerUser(app);
       for (let i = 0; i < 8; i++) await http().post('/api/v1/auth/token').send({ email: victim.email, password: 'Wrong-Password-9' }).expect(401);
       expect((await nativeLogin(victim).expect(429)).body.error.code).toBe('ACCOUNT_TEMPORARILY_LOCKED');

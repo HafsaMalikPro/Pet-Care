@@ -11,13 +11,14 @@ import { DeliveryService, EmailWorker, SmsWorker } from './workers/notification.
 import { AppointmentReminderWorker, CareReminderWorker, FollowUpReminderWorker, MedicationReminderWorker, ReminderDelivery, ReminderDispatcher, VaccinationReminderWorker } from './workers/reminder.worker';
 import { DomainEventsWorker, MaintenanceWorker } from './workers/scheduler.service';
 import { WORKER_EXTENSIONS } from './workers/extensions';
+import { WorkerHeartbeat } from './workers/heartbeat.service';
 
 /** Background worker process (BullMQ processors + repeatable jobs). */
 @Module({
   imports: [CoreModule, LoggerModule.forRoot(loggerOptions()), PrescriptionsModule, LifestyleModule, MedicalRecordsModule, ...WORKER_EXTENSIONS.imports],
   providers: [
     ReminderDelivery, ReminderDispatcher, AppointmentReminderWorker, VaccinationReminderWorker, MedicationReminderWorker, FollowUpReminderWorker, CareReminderWorker,
-    DeliveryService, EmailWorker, SmsWorker, DocumentWorker, DomainEventHandlers, DomainEventsWorker, MaintenanceWorker,
+    DeliveryService, EmailWorker, SmsWorker, DocumentWorker, DomainEventHandlers, DomainEventsWorker, MaintenanceWorker, WorkerHeartbeat,
     ...WORKER_EXTENSIONS.providers,
   ],
 })

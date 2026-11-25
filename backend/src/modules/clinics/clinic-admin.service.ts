@@ -9,6 +9,7 @@ import { emailLayout, escapeHtml } from '../../infrastructure/email/email.servic
 import { MailerService } from '../../infrastructure/email/mailer.service';
 import { GeocodingService } from '../../infrastructure/maps/geocoding.service';
 import { AuditService } from '../../infrastructure/monitoring/audit.service';
+import { AuthCacheService } from '../permissions/auth-cache.service';
 import { NotificationService } from '../notifications/notification.service';
 import { EntitlementsService } from '../subscriptions/entitlements.service';
 import { clinicSettings } from '../scheduling/clinic-settings';
@@ -26,6 +27,7 @@ export class ClinicAdminService {
     private readonly entitlements: EntitlementsService,
     private readonly mailer: MailerService,
     private readonly notifications: NotificationService,
+    private readonly authCache: AuthCacheService,
   ) {}
 
   private assertTz(tz: string) {
@@ -64,6 +66,7 @@ export class ClinicAdminService {
       await tx.clinicVerificationReview.create({ data: { clinicId: c.id, fromStatus: 'PENDING', toStatus: 'PENDING', actorId: user.id, notes: 'Clinic registered' } });
       return c;
     });
+    await this.authCache.invalidateUser(user.id);
     await this.audit.log({ actorId: user.id, action: 'clinic.register', entityType: 'clinic', entityId: clinic.id, clinicId: clinic.id, meta });
     return { id: clinic.id, slug: clinic.slug, verificationStatus: clinic.verificationStatus };
   }
@@ -221,6 +224,7 @@ export class ClinicAdminService {
       return m;
     });
     await this.notifications.notify({ userIds: [target.id], category: 'ACCOUNT', title: `You were added to ${clinic.name}`, body: `Roles: ${dto.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ')}. Switch to the clinic workspace from the menu.`, link: `/clinic/dashboard?clinic=${ctx.clinicId}`, dedupeKey: `staff-added:${member.id}:${Date.now()}` });
+    await this.authCache.invalidateUser(target.id);
     await this.audit.log({ actorId: user.id, action: 'clinic.staff_add', entityType: 'clinic_member', entityId: member.id, clinicId: ctx.clinicId, after: { email: dto.email, roles: dto.roles }, meta });
     return member;
   }
@@ -236,6 +240,7 @@ export class ClinicAdminService {
     }
     const updated = await this.prisma.clinicMember.update({ where: { id: m.id }, data: { roles: dto.roles, branchId: dto.branchId === undefined ? undefined : dto.branchId, title: dto.title, status: dto.status } });
     if (dto.status === 'DISABLED') await this.prisma.doctor.updateMany({ where: { memberId: m.id }, data: { isActive: false } });
+    await this.authCache.invalidateUser(m.userId);
     await this.audit.log({ actorId: user.id, action: 'clinic.staff_update', entityType: 'clinic_member', entityId: m.id, clinicId: ctx.clinicId, before: { roles: m.roles, status: m.status }, after: dto, meta });
     return updated;
   }

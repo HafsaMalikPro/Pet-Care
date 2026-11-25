@@ -23,7 +23,7 @@ export interface NotifyInput {
 }
 
 /** Defaults when a user has not set a preference for a category. */
-const DEFAULT_EMAIL: NotificationCategory[] = ['APPOINTMENT', 'VACCINATION', 'LABORATORY', 'PRESCRIPTION', 'PAYMENT', 'FOLLOW_UP', 'CAREGIVER', 'ACCOUNT'];
+const DEFAULT_EMAIL: NotificationCategory[] = ['APPOINTMENT', 'VACCINATION', 'LABORATORY', 'PRESCRIPTION', 'FOLLOW_UP', 'CAREGIVER', 'ACCOUNT'];
 
 @Injectable()
 export class NotificationService {

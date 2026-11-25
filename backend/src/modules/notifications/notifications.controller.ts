@@ -6,7 +6,7 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, 
 import type { AuthUser } from '../../common/authz/auth-user';
 import { CurrentUser } from '../../common/decorators';
 import { Errors } from '../../common/errors';
-import { paginate, PaginationQueryDto, skipTake } from '../../common/pagination/pagination';
+import { afterCursor, cursorPage, decodeCursor, paginate, PaginationQueryDto, skipTake } from '../../common/pagination/pagination';
 import { HHMM } from '../../common/utils/time';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { PushService } from '../../infrastructure/email/push.service';
@@ -32,6 +32,7 @@ class PushSubscriptionDto {
 }
 class ListQuery extends PaginationQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() unread?: string;
+  @ApiPropertyOptional({ description: 'Keyset cursor from meta.nextCursor; when set, `page` is ignored and meta.total is -1' }) @IsOptional() @IsString() @MaxLength(200) cursor?: string;
 }
 
 @ApiTags('Notifications')
@@ -42,6 +43,11 @@ export class NotificationsController {
   @Get('notifications')
   async list(@CurrentUser() user: AuthUser, @Query() q: ListQuery) {
     const where = { userId: user.id, ...(q.unread === 'true' ? { readAt: null } : {}) };
+    const select = { id: true, category: true, title: true, body: true, link: true, readAt: true, createdAt: true };
+    if (q.cursor) {
+      const rows = await this.prisma.notification.findMany({ where: { AND: [where, afterCursor(decodeCursor(q.cursor))] }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: q.pageSize + 1, select });
+      return cursorPage(rows, q.pageSize);
+    }
     const [rows, total] = await Promise.all([
       this.prisma.notification.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(q), select: { id: true, category: true, title: true, body: true, link: true, readAt: true, createdAt: true } }),
       this.prisma.notification.count({ where }),
@@ -73,7 +79,7 @@ export class NotificationsController {
       this.prisma.notificationPreference.findMany({ where: { userId: user.id } }),
       this.prisma.userProfile.findUnique({ where: { userId: user.id }, select: { quietHoursStart: true, quietHoursEnd: true, phone: true, timezone: true } }),
     ]);
-    const DEFAULT_EMAIL = ['APPOINTMENT', 'VACCINATION', 'LABORATORY', 'PRESCRIPTION', 'PAYMENT', 'FOLLOW_UP', 'CAREGIVER', 'ACCOUNT'];
+    const DEFAULT_EMAIL = ['APPOINTMENT', 'VACCINATION', 'LABORATORY', 'PRESCRIPTION', 'FOLLOW_UP', 'CAREGIVER', 'ACCOUNT'];
     const categories = Object.values(NotificationCategory).filter((c) => c !== 'SYSTEM');
     return {
       quietHoursStart: profile?.quietHoursStart ?? null,

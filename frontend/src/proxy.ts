@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { buildCsp, newNonce } from './lib/csp';
 import { safeNext } from './lib/safe-redirect';
 
 /**
@@ -23,7 +24,15 @@ export function proxy(req: NextRequest) {
     url.search = '';
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+  // Per-request CSP nonce. Next.js reads it from the request's CSP header and applies it to its own scripts.
+  const nonce = newNonce();
+  const csp = buildCsp(nonce);
+  const headers = new Headers(req.headers);
+  headers.set('x-nonce', nonce);
+  headers.set('Content-Security-Policy', csp);
+  const res = NextResponse.next({ request: { headers } });
+  res.headers.set('Content-Security-Policy', csp);
+  return res;
 }
 
 export const config = { matcher: ['/((?!api|_next|icon.svg|favicon.ico|robots.txt|sitemap.xml).*)'] };

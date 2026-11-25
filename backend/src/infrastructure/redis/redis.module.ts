@@ -1,8 +1,10 @@
 import { Global, Inject, Injectable, Module, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { PublicCacheService } from './public-cache.service';
 
-export const REDIS = Symbol('REDIS');
+import { REDIS } from './redis.constants';
+export { REDIS };
 
 @Injectable()
 class RedisCloser implements OnModuleDestroy {
@@ -21,7 +23,8 @@ class RedisCloser implements OnModuleDestroy {
       useFactory: (config: ConfigService) => new Redis(config.getOrThrow<string>('redis.url'), { maxRetriesPerRequest: null }),
     },
     RedisCloser,
+    PublicCacheService,
   ],
-  exports: [REDIS],
+  exports: [REDIS, PublicCacheService],
 })
 export class RedisModule {}

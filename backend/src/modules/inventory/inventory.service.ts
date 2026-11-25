@@ -21,13 +21,16 @@ export class InventoryService {
 
   async list(ctx: ClinicContext, q: { q?: string; category?: InventoryCategory; lowStock?: boolean; page: number; pageSize: number }) {
     await this.gate(ctx);
-    const where: Prisma.InventoryItemWhereInput = { clinicId: ctx.clinicId, category: q.category, ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { sku: { contains: q.q, mode: 'insensitive' } }] } : {}) };
-    let rows = await this.prisma.inventoryItem.findMany({ where, orderBy: [{ isActive: 'desc' }, { name: 'asc' }], include: { batches: { where: { quantity: { gt: 0 } }, orderBy: { expiryDate: 'asc' } } } });
-    if (q.lowStock) rows = rows.filter((r) => r.quantityOnHand <= r.reorderLevel);
-    const total = rows.length;
+    const where: Prisma.InventoryItemWhereInput = { clinicId: ctx.clinicId, category: q.category, ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { sku: { contains: q.q, mode: 'insensitive' } }] } : {}),
+      // Low stock compares two columns in SQL, so filtering and paging happen in the database (PERF-03).
+      ...(q.lowStock ? { quantityOnHand: { lte: this.prisma.inventoryItem.fields.reorderLevel } } : {}) };
+    const [rows, total] = await Promise.all([
+      this.prisma.inventoryItem.findMany({ where, orderBy: [{ isActive: 'desc' }, { name: 'asc' }, { id: 'asc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { batches: { where: { quantity: { gt: 0 } }, orderBy: { expiryDate: 'asc' } } } }),
+      this.prisma.inventoryItem.count({ where }),
+    ]);
     const today = new Date();
     const soon = new Date(Date.now() + 60 * 86_400_000);
-    return paginate(rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize).map((r) => ({
+    return paginate(rows.map((r) => ({
       ...r, unitCost: r.unitCost?.toNumber() ?? null, unitPrice: r.unitPrice?.toNumber() ?? null, lowStock: r.quantityOnHand <= r.reorderLevel,
       expiringSoon: r.batches.filter((b) => b.expiryDate && b.expiryDate <= soon && b.expiryDate >= today).reduce((n, b) => n + b.quantity, 0),
       expired: r.batches.filter((b) => b.expiryDate && b.expiryDate < today).reduce((n, b) => n + b.quantity, 0),

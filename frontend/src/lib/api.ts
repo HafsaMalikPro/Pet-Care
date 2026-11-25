@@ -1,4 +1,5 @@
 import { API_BASE } from './config';
+import { clearClinicalDrafts } from './clinical-drafts';
 /**
  * PetCare API client. Calls API_BASE: https://api.<domain>/api/v1 in production (credentialed CORS; auth
  * cookies are scoped to the parent domain), or the same-origin /api/v1 rewrite in development. Adds the CSRF double-submit header, the active clinic tenant header, idempotency
@@ -43,19 +44,44 @@ function readCookie(name: string): string | undefined {
   return document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.split('=')[1];
 }
 
+/** Web Locks name serializing refreshes across tabs, and the (non-secret) timestamp of the last successful one. */
+export const REFRESH_LOCK = 'pc-auth-refresh';
+export const REFRESHED_AT_KEY = 'pc_refreshed_at';
+
+function lastRefreshAt(): number {
+  try { return Number(localStorage.getItem(REFRESHED_AT_KEY) ?? 0); } catch { return 0; }
+}
+
+/**
+ * All tabs share one refresh cookie, and each refresh token is single-use (reuse revokes the session). So refreshes
+ * are serialized across tabs with the Web Locks API (SEC-02): a tab that waited while another tab refreshed skips its
+ * own call, because the shared cookies are already fresh. Browsers without Web Locks rely on the API's short
+ * concurrent-refresh grace window instead.
+ */
+async function refreshAcrossTabs(): Promise<boolean> {
+  const waitingSince = Date.now();
+  const run = async () => {
+    if (lastRefreshAt() > waitingSince) return true;
+    const status = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': readCookie('pc_csrf') ?? '' } })
+      .then((r) => r.status)
+      .catch(() => 0);
+    const ok = status >= 200 && status < 300;
+    // The session is definitively over (not merely offline): unsigned clinical drafts must not outlive it (SEC-08).
+    if (status === 401) clearClinicalDrafts();
+    if (ok) { try { localStorage.setItem(REFRESHED_AT_KEY, String(Date.now())); } catch { /* storage unavailable */ } }
+    return ok;
+  };
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request<T>(name: string, cb: () => Promise<T>): Promise<T> } }).locks : undefined;
+  return locks?.request ? locks.request(REFRESH_LOCK, run) : run();
+}
+
 let refreshing: Promise<boolean> | null = null;
 async function refreshSession(): Promise<boolean> {
   // pc_session is a non-secret indicator set alongside the refresh cookie. Without it there is nothing to refresh,
   // so signed-out visitors do not make a doomed POST /auth/refresh (and log a 401) on every page.
   if (typeof document !== 'undefined' && !readCookie('pc_session')) return false;
-  refreshing ??= fetch(`${BASE}/auth/refresh`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'X-CSRF-Token': readCookie('pc_csrf') ?? '' },
-  })
-    .then((r) => r.ok)
-    .catch(() => false)
-    .finally(() => setTimeout(() => (refreshing = null), 0));
+  // Single flight within this tab; refreshAcrossTabs coordinates with the other tabs.
+  refreshing ??= refreshAcrossTabs().finally(() => setTimeout(() => (refreshing = null), 0));
   return refreshing;
 }
 

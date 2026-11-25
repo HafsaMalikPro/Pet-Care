@@ -1,32 +1,59 @@
 # PetCare: Implementation Status
 
-_Last updated: 2026-11-25 · Hardening programme, Phase 1 (full system audit) complete. **Not deployed. Not production-ready** (see "Remaining risks and blockers" and section 0)._
+_Last updated: 2026-11-25 · Hardening programme Phases 1–3 (audit, scalability, security) complete. **Not deployed. Ready for a staging deployment; not production-ready** (see section 0 and "Remaining risks and blockers")._
 
 Legend: **Verified** = automated tests executed and passing on this machine · **Implemented** = code exists, not proven against the real external service · **Pending** = not done.
 
 ## How to run (local)
-- PostgreSQL 15 (`petcare_dev`, `petcare_test`, `petcare_e2e`) and Redis via Homebrew; `pnpm install` (the pnpm store is outside iCloud, see `pnpm-workspace.yaml`).
-- API: `cd backend && node_modules/.bin/tsc -p tsconfig.build.json --outDir dist.nosync && node dist.nosync/main.js` (:4000, Swagger `/api/docs`). Worker: `node dist.nosync/worker.js`. Web: `cd frontend && pnpm dev` (:3000). Build into `dist.nosync`, not `dist`: iCloud evicts `dist`, and the API then hangs silently at start-up (seen twice on 2026-11-25).
+- Repository: `~/Projects/PetCare` (moved out of the iCloud-synced Desktop on 2026-11-25; git baseline commit `034ea38`).
+- PostgreSQL 15 (`petcare_dev`, `petcare_test`, `petcare_e2e`, `petcare_load`) and Redis via Homebrew; `pnpm install`.
+- API: `cd backend && pnpm build && node dist/main.js` (:4000, Swagger `/api/docs`; `dist.nosync` also works). Worker: `node dist/worker.js`. Health: `/api/v1/health/ready`, `/api/v1/health/workers`. Web: `cd frontend && pnpm dev` (:3000).
 - Production topology locally: build the web app with `NEXT_PUBLIC_API_URL=http://localhost:4000`; the browser then calls the API directly.
 - Demo logins: `admin@ / vet@ / reception@ / owner@demo.petcare.local`, password `DemoPassword123`.
 
 ---
 
-## 0. Hardening programme, Phase 1 audit (2026-11-25)
-Full audit documents: [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md), [`docs/PERFORMANCE_AUDIT.md`](docs/PERFORMANCE_AUDIT.md), [`docs/API_AUDIT.md`](docs/API_AUDIT.md).
+## 0. Hardening programme (2026-11-25): audit, scalability and security
+Documents: [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md), [`docs/PERFORMANCE_AUDIT.md`](docs/PERFORMANCE_AUDIT.md), [`docs/API_AUDIT.md`](docs/API_AUDIT.md), [`docs/LOAD_TEST_RESULTS.md`](docs/LOAD_TEST_RESULTS.md), [`docs/R2_SETUP.md`](docs/R2_SETUP.md).
 
-| | Critical | High | Medium | Low |
-|---|---|---|---|---|
-| Security | 0 | 3 | 9 | 7 |
-| Performance / scalability | 0 | 3 | 6 | 3 |
+| | Critical | High | Medium | Low | Status |
+|---|---|---|---|---|---|
+| Security | 0 | 3 | 10 | 8 | All fixed and covered by tests (2 extra findings, SEC-20 and SEC-21, surfaced during remediation) |
+| Performance / scalability | 0 | 3 | 6 | 3 | All fixed except PERF-11 (deliberately unchanged, reason documented) |
+| Functional bug | | | | | FUNC-01 directory filters (fixed, tested) |
 
-**High findings (to fix first):**
-- **SEC-01** Verified uploads can be overwritten through the still-valid signed upload URL, bypassing MIME, checksum and malware checks (code).
-- **SEC-02** Two tabs refreshing at once end the session (**reproduced**: `200` then `401 REFRESH_REUSED`).
-- **SEC-03** Google sign-in links to a pre-registered unverified account and keeps its password (account pre-hijacking, code).
-- **PERF-01** 2–3 DB queries per authenticated request in the guard · **PERF-02** pool, statement timeout and slow-query logging unconfigured · **PERF-03** 134 of 199 list queries without a row cap.
+**Evidence:** the 34 new integration tests were also run against the baseline commit: **25 fail there** (they detect the findings) and 9 are guards that pass on both. Existing tests were changed only where they encoded deliberately tightened behaviour (MFA step-up/replay, ciphertext prefix); no assertion was loosened. One fix was withdrawn to respect "never weaken security": a server-side refresh grace window (SEC-02 is fixed in the browser instead).
 
-Not done in Phase 1: dynamic IDOR sweep of every `:id` route, real R2 test (no credentials), any load test. **No capacity figure is claimed.**
+**Verified 2026-11-25 (all on this machine):**
+| Gate | Result |
+|---|---|
+| Backend `tsc` / ESLint | ✅ 0 errors / ✅ 0 errors (1 warning) |
+| Backend unit (Jest) | ✅ 51/51 (7 suites) |
+| Backend integration + security + worker (Jest, 18 suites) | ✅ **162/162** (128 existing + 34 new) |
+| Swagger contract | ✅ (325 operations, all summarized) |
+| Migration drift | ✅ `prisma migrate diff` produced only the new audit-log index |
+| Backend build | ✅ |
+| Frontend `tsc` (app + E2E) / ESLint | ✅ 0 / ✅ 0 errors (12 warnings, unchanged) |
+| Frontend unit/component (Vitest) | ✅ 83/83 (19 files) |
+| Frontend production build | ✅ 88 routes |
+| Playwright E2E in Google Chrome, production topology | ✅ 7/7 |
+| 5-role page smoke test in Google Chrome | ✅ 90 pages: 87 clean, 3 intended 403s (pages hidden from that role) |
+| Local load test (k6, 50 → 1,000 VUs) | ⚠️ Targets met to 250 VUs, at the edge at 500, **not met at 1,000** on this laptop; 0 cross-user leaks; see `docs/LOAD_TEST_RESULTS.md` |
+| Live R2 test | ⏭️ Not run: no test-bucket credentials (by decision). Setup guide: `docs/R2_SETUP.md` |
+
+**Not done yet:** dynamic BOLA sweep of every `:id` route (Phase 4 matrix); staging environment and a real capacity test; R2 live test; Phases 4–11 of the master prompt (API test matrix, seed/content, failure tests, DR docs).
+
+## 0b. Round 2 (2026-11-25): payment leftovers and remaining items
+| Item | Result | Evidence |
+|---|---|---|
+| Payment leftovers | **Removed**: payment/refund/transaction/webhook/subscription-invoice tables, invoice paid/refunded columns, plan prices and provider IDs, payment-only enum values; data converted | 2 migrations; `database.int-spec` asserts none remain; no drift |
+| SEC-22 registration enumeration | **Fixed**: always `202 { sent: true }`, constant floor, no session; squatter eviction on verification | `hardening.int-spec` SEC-22 (4 tests), `auth.int-spec`, `register.test.tsx` |
+| SEC-23 CSP | **Fixed**: per-request nonce + `'strict-dynamic'`, no `'unsafe-inline'` scripts | `proxy.test.ts`, `dom-sinks.test.ts`, Playwright `csp.spec.ts` (Chrome) |
+| SEC-24 dependencies | **Fixed**: `pnpm audit` → 0 vulnerabilities | zod 4, overrides; builds and tests rerun |
+| RLS stage 2a–2c | **Implemented** | 169/169 integration tests as the NOBYPASSRLS role; +0.3 ms/query |
+
+Verified after round 2 (this machine): backend tsc ✅, ESLint 0 errors (1 warning); backend unit 51/51; backend integration **169/169 as superuser and 169/169 as `petcare_app` (NOBYPASSRLS)**; frontend tsc ✅, ESLint 0 errors (12 warnings, unchanged); frontend production build ✅ (all routes dynamic); Playwright E2E in Chrome **9/9** (production topology); `pnpm audit` 0.
+Still not done: BOLA sweep of every `:id` route; R2 live test (no credentials); ClamAV against a real clamd (Docker not running); staging, monitoring, backup drill.
 
 ## 1. Architecture decisions (2026-11-24)
 | # | Decision | Where it is implemented / documented |
@@ -85,14 +112,12 @@ Reviewed gaps (backend, lowest line coverage): `pet-summary.service` 21%, `appoi
 4. **No monitoring or alerting** (errors, latency, queue backlog, failed jobs, uptime).
 
 **High:**
-5. RLS is stage 1 (9 tables, permissive without a tenant); see `docs/RLS.md`.
+5. RLS is stage 2a–2c (tenant on every clinic query, 31 tables) but not deny-by-default: owner, platform and worker paths rely on application authorization (stage 2d); see `docs/RLS.md`.
 6. Malware scanning (ClamAV) optional and not exercised in tests against a real clamd.
 7. Branch coverage about 50% backend, 26% frontend.
-8. Registration reveals existing emails (409, rate-limited).
 
 **Medium / accepted for now:**
-9. CSP requires `'unsafe-inline'` scripts (Next.js bootstrap).
-10. Accepted dependency advisories (above).
+9. CSP `'strict-dynamic'` trusts scripts created by trusted code (guarded by a no-DOM-sink test); styles keep `'unsafe-inline'`.
 11. Socket.IO scaling beyond one API instance needs the Redis adapter and sticky sessions.
 12. Google sign-in for native apps (PKCE plus token exchange) not implemented (web OAuth works).
 

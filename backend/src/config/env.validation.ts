@@ -13,6 +13,9 @@ export function validateEnv(env: Record<string, unknown>): Record<string, unknow
     if (!origins.length || origins.some((o) => o === '*' || !o.startsWith('https://'))) throw new Error('Production requires CORS_ORIGINS to list explicit https:// origins (no wildcard)');
     if (String(env.STORAGE_SIGNING_SECRET).length < 32 || String(env.STORAGE_SIGNING_SECRET).startsWith('dev-')) throw new Error('Production requires a strong STORAGE_SIGNING_SECRET (32+ characters)');
     if (!env.MFA_ENCRYPTION_KEY) throw new Error('Production requires MFA_ENCRYPTION_KEY');
+    // Data encryption must not reuse the JWT secret (SEC-15); data-crypto falls back to MFA_ENCRYPTION_KEY only.
+    if (env.DATA_ENCRYPTION_KEY !== undefined && String(env.DATA_ENCRYPTION_KEY).length < 32) throw new Error('DATA_ENCRYPTION_KEY must be at least 32 characters');
+    if (env.TRUST_PROXY === undefined || !/^\d+$/.test(String(env.TRUST_PROXY))) throw new Error('Production requires TRUST_PROXY set to the number of reverse proxies in front of the API (1 behind Nginx)');
     if (env.SWAGGER_IN_PRODUCTION === 'true') console.warn('[security] SWAGGER_IN_PRODUCTION=true exposes the API description publicly');
   }
   return env;

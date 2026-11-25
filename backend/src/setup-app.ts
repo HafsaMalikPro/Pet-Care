@@ -5,18 +5,23 @@ import { applyOperationSummaries } from './swagger/operation-summaries';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
+import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 
 /** Shared HTTP setup for main.ts and the integration-test harness. */
 export function setupApp(app: INestApplication, opts: { swagger?: boolean } = {}) {
   const config = app.get(ConfigService);
   const http = app.getHttpAdapter().getInstance() as express.Express;
-  // Number of reverse proxies in front of the API (Next.js / load balancer). Client IPs (rate limits, audit)
-  // come from X-Forwarded-For only for these hops; never expose the API directly while this is > 0.
-  const hops = Number.parseInt(process.env.TRUST_PROXY ?? '1', 10);
+  // Number of reverse proxies in front of the API (Nginx / load balancer). Client IPs (rate limits, lockout, audit)
+  // come from X-Forwarded-For only for these hops. Default 0: without a declared proxy the header is ignored, so it
+  // cannot be spoofed to evade per-IP limits (SEC-19). Production must set it explicitly (env.validation.ts).
+  const hops = Number.parseInt(process.env.TRUST_PROXY ?? '0', 10);
   http.set('trust proxy', Number.isFinite(hops) && hops > 0 ? hops : false);
   http.disable('x-powered-by');
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' }, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:'] } } }));
+  // Request IDs first, so even body-parser errors (malformed JSON, oversized bodies) carry one (SEC-16).
+  const requestId = new RequestIdMiddleware();
+  app.use((req: express.Request, res: express.Response, next: express.NextFunction) => requestId.use(req, res, next));
   app.use(cookieParser());
   // Raw bodies: signed local uploads (checksum verification needs the exact bytes).
   app.use('/api/v1/files', express.raw({ type: () => true, limit: config.get<number>('storage.maxUploadBytes') ?? 25 * 1024 * 1024 }));

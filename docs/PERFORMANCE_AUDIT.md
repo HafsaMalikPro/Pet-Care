@@ -1,64 +1,51 @@
 # Performance and scalability audit
 
-_Phase 1 audit, 2026-11-25. Code review plus observations on the local stack. **No load test has been run yet** (Phase 8); nothing here
-claims a capacity figure._
+_Audit: 2026-11-25 (Phase 1). Remediation: 2026-11-25 (Phase 2). Measured results: `docs/LOAD_TEST_RESULTS.md` (**local machine
+only; no capacity figure for production is claimed**)._
 
 ## Summary
-| Severity | Count | IDs |
-|---|---|---|
-| Critical | 0 | |
-| High | 3 | PERF-01, PERF-02, PERF-03 |
-| Medium | 6 | PERF-04 … PERF-09 |
-| Low | 3 | PERF-10 … PERF-12 |
+| Severity | Found | Fixed and tested | Not changed (with reason) |
+|---|---|---|---|
+| High | 3 | 3 | — |
+| Medium | 6 | 6 | — |
+| Low | 3 | 2 | PERF-11 |
+| Functional bug found while optimizing | 1 | 1 | — |
 
-## Architecture baseline (what already supports scaling)
-- API is largely stateless: sessions in PostgreSQL, rate limits, socket tickets and step-up markers in Redis (shared across instances).
-- Real-time fan-out goes through Redis pub/sub, and every API instance subscribes, so multiple instances work without sticky sessions for
-  event delivery (Socket.IO polling transport still needs sticky sessions or WebSocket-only transport).
-- API and worker are separate processes; jobs are deduplicated by deterministic `jobId`; outbox pattern for domain events; graceful
-  shutdown hooks on API and worker; health `live`/`ready` endpoints (DB + Redis) on the API.
-- 60 foreign-key indexes added previously (`database.int-spec` asserts them); exclusion constraint prevents double booking.
+## Architecture baseline (already in place)
+Stateless API (sessions in PostgreSQL; rate limits, socket tickets, step-up markers in Redis); real-time fan-out through Redis
+pub/sub to every instance; API and worker as separate processes; deterministic job IDs; transactional outbox; graceful shutdown
+hooks; `live`/`ready` probes; foreign-key indexes; exclusion constraint against double booking.
 
 ## High
-### PERF-01 · Every authenticated request costs 2–3 database round trips before the handler runs
-`AuthGuard.authenticate` loads the session joined with the user, then `AccessService.platformRoles` (second query); clinic routes add a
-membership query. At 1,000 active users each making a few requests per second, this is the dominant DB load, and it scales linearly with
-traffic. **Fix:** cache the resolved principal (session validity, status, roles) in Redis for ~30 s, keyed by session ID, and invalidate on
-revoke, role change, suspension and membership change. Revocation latency stays bounded and documented.
-
-### PERF-02 · Database pool and query limits are unconfigured
-`PrismaService` uses defaults: pool size `2 × CPU + 1` per process, no `statement_timeout`, no `pool_timeout` tuning, and no slow-query
-logging. With several API instances plus workers, the total can exceed `max_connections`; one slow query holds a connection indefinitely.
-**Fix:** explicit `connection_limit`/`pool_timeout` per process documented against `max_connections`; `statement_timeout` and
-`idle_in_transaction_session_timeout` on the runtime role; slow-query logging (Prisma query events over a threshold, plus
-`log_min_duration_statement` on the server); PgBouncer (transaction mode) evaluated for multi-instance deployments.
-
-### PERF-03 · Unbounded reads
-134 of 199 `findMany` calls have no `take`. Many are naturally bounded (per pet), but admin, household, export, prescription and
-clinic-admin queries grow with data. Pagination is offset-based (`skip/take` plus `COUNT(*)`), which degrades on deep pages of large tables.
-**Fix:** audit each unbounded call; add hard caps; cursor pagination for large, append-heavy lists (audit logs, notifications, login
-events, messages, admin user lists).
+| ID | Finding | Fix | Verification |
+|---|---|---|---|
+| PERF-01 | 2–3 DB round trips per authenticated request in the global guard. | `AuthCacheService`: session validity, status and roles (and clinic membership) cached in Redis for ≤ 30 s, each entry stamped with a **per-user authorization version**. Every access-reducing change (session revoke, logout, password reset, suspension, role change, staff add/update/disable, MFA or email-verification change, account deletion, clinic registration) bumps the version, so cached entries are ignored at once. One Redis `MGET` per lookup; falls back to the DB if Redis fails. | Guards: revoked session, suspension, role removal and clinic removal take effect on the very next request; 0 cross-user leaks under load. |
+| PERF-02 | Pool, statement timeout and slow-query logging unconfigured. | `runtimeDatabaseUrl`: `connection_limit` (default 10), `pool_timeout` (10 s), `statement_timeout` (30 s) and `idle_in_transaction_session_timeout` (60 s), added unless already in the URL (verified that Prisma applies `options=-c …`: a 2 s `pg_sleep` was cancelled at 1.2 s). Slow-query log (≥ `SLOW_QUERY_MS`, default 500) with SQL shape and duration only, never parameters. HTTP server request/header/keep-alive timeouts. | Integration (`SHOW statement_timeout` = 30 s), unit tests. |
+| PERF-03 | Unbounded reads and offset-only pagination. | Re-scan showed the earlier "134 unbounded" count was inflated (most use `skipTake`, page-ID `IN` lists or are per-pet). Fixed the real ones: **public clinic directory** (loaded every matching clinic with branches, hours, services and doctors, then paged in memory) is now two-phase: ordered IDs first, full rows for the page only, capped at 2,000 candidates; **inventory** low-stock filter compares columns in SQL and pages in the DB; maintenance jobs page or cap (`expire-reservations` 1,000, `complete-prescriptions` 500, care-reminder roll-forward keyset-paged). **Keyset cursors** for notifications and audit logs (opaque, validated; new `audit_logs(createdAt DESC, id DESC)` index, migration `20261125090000`). `q` search capped at 200 characters. | Integration: cursor paging without gaps/duplicates, forged cursor → 400; low-stock total; directory filters. |
 
 ## Medium
 | ID | Finding | Fix |
 |---|---|---|
-| PERF-04 | **Outbox relay is serial:** 200 events every 2 s, one `queue.add` plus one `UPDATE` per event (about 100 events/s at most). Under booking bursts the backlog grows. | Batch with `addBulk` and one `updateMany`; loop while a full batch was returned; `FOR UPDATE SKIP LOCKED` if several relays run. |
-| PERF-05 | **Care-reminder roll-forward is O(all schedules):** every 30 min, one transaction per active medication schedule and feeding plan. | Process in pages; only schedules whose horizon is running out; bounded concurrency. |
-| PERF-06 | **Failed jobs are never removed** (`removeOnFail: false`), and Redis runs `noeviction` (see SEC-10). | Age/count limits; metrics. |
-| PERF-07 | **Document processing buffers whole files in memory** (`getObject` → `Buffer`; the local driver reads the file twice). At 25 MB per file and several concurrent jobs, worker memory spikes. | Stream: hash and magic-byte check from a stream, ClamAV INSTREAM from the same stream; bounded worker concurrency. |
-| PERF-08 | **No caching** of public, read-heavy data: species and breed catalogs, clinic discovery, doctor profiles, published content, reference settings. | Redis cache with explicit invalidation on admin edits; `Cache-Control` for public endpoints. Never cache user-scoped or clinical data. |
-| PERF-09 | **Workers:** concurrency 1 per queue (defaults); no worker health or readiness endpoint; no queue-depth metrics. | Per-queue concurrency settings; health endpoint or heartbeat key; queue metrics (waiting, active, failed, delayed). |
+| PERF-04 | Serial outbox relay (≈ 100 events/s). | Batches of 500 with one `addBulk` and one `UPDATE`, looping while batches are full (≤ 10 rounds per run). Duplicates impossible (job ID = event ID). Existing outbox tests pass. |
+| PERF-05 | Care-reminder roll-forward loaded every schedule. | Keyset-paged (200 per page), one transaction per item as before. |
+| PERF-06 | Failed jobs never removed (Redis `noeviction`). | Bounded retention (see SEC-10). |
+| PERF-07 | Document processing buffered whole files (local driver twice). | One streaming pass computes size, SHA-256 and the magic-byte header; ClamAV is streamed with backpressure; pet-photo check reads only the first bytes. |
+| PERF-08 | No caching of public read-heavy data. | `PublicCacheService` (public data only): species, breeds, vaccines, reference settings (10 min, `catalog` namespace) and published articles (5 min, `content` namespace), invalidated on every admin edit; the clinic listing's "next available" hint (60 s). Stampede protection (in-process single flight + short Redis lock); free-text searches are never cached (no attacker-chosen keys in a `noeviction` Redis). | 
+| PERF-09 | Concurrency 1 per queue; no worker health; no queue metrics. | Per-queue concurrency (`WORKER_CONCURRENCY_<QUEUE>`; documents 2, exports 1, notifications/reminders/events 5); worker heartbeat every 15 s with `GET /health/workers` (503 when none); `GET /admin/queues`. Verified live: `{"workers":1,"lastHeartbeatSecondsAgo":2}`. |
 
 ## Low
-| ID | Finding |
-|---|---|
-| PERF-10 | Push delivery retries resend to subscriptions that already succeeded in the failed attempt (duplicate notifications). |
-| PERF-11 | `/auth/me` loads profile, memberships and households on every app boot; fine now, worth caching with PERF-01. |
-| PERF-12 | Socket revalidation fetches all local sockets every 60 s with `IN` lists; fine to a few thousand sockets per instance, then needs batching. |
+| ID | Finding | Status |
+|---|---|---|
+| PERF-10 | Push retries re-sent to devices already reached. | Fixed: per-delivery set of reached subscriptions in Redis (24 h). |
+| PERF-11 | `/auth/me` loads profile, memberships and households on each app boot. | **Not changed.** It runs once per page load, not per request, and caching it would need invalidation on every profile, household and membership change; the risk of serving stale access data outweighs the saving. Revisit if profiling on staging shows it matters. |
+| PERF-12 | Socket revalidation used unbounded `IN` lists. | Fixed: batched in chunks of 1,000. |
 
-## Environment limits observed on this machine (affect Phase 8)
-- MacBook Air, 8 GB RAM, swap about 80–95 % used, about 4–5 GB free disk; the repository is in iCloud-synced `~/Desktop`, which evicts
-  files (the API hung twice on evicted compiled files).
-- `next dev` needed **4+ minutes per route** on first compile, so the production build is used for browser testing.
-- A 1,000-virtual-user load test generated **on the same laptop** that hosts PostgreSQL, Redis, the API, the worker and the web app would
-  measure the laptop, not the system. Phase 8 needs a staging environment that matches production (or at minimum a separate load generator).
+## Functional bug found while optimizing
+**FUNC-01:** in the clinic directory, the text search and the emergency filter both set `OR` on the same object, so with both applied
+the emergency filter silently replaced the text search. Now combined with `AND`. Regression test fails on the baseline code.
+
+## What the load test showed (local machine)
+p95 < 50 ms up to 250 virtual users; p95 510 ms at 500; saturation at 1,000 (p95 ≈ 3.6 s), with **throughput flat at ~280–310
+requests/s whether one or two API instances served it** and cached endpoints queuing as long as database-backed ones. That pattern
+points at the shared, memory-starved laptop (load generator, PostgreSQL, Redis and the APIs on 8 cores, swap 5.2/6 GB in use), not at
+a single endpoint. Details and the next steps for a real capacity figure: `docs/LOAD_TEST_RESULTS.md`.

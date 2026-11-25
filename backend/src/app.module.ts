@@ -6,12 +6,14 @@ import { LoggerModule } from 'nestjs-pino';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AuthGuard } from './common/guards/auth.guard';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { TenantScopeInterceptor } from './common/interceptors/tenant-scope.interceptor';
 import { CsrfMiddleware } from './common/middleware/csrf.middleware';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { CoreModule } from './core.module';
 import { loggerOptions } from './infrastructure/monitoring/logger';
 import { RedisThrottlerStorage, ThrottlerStorageModule } from './infrastructure/redis/redis-throttler.storage';
 import { FEATURE_MODULES } from './modules';
+import { rateLimitThrottlers } from './common/guards/rate-limit';
 
 @Module({
   imports: [
@@ -21,15 +23,18 @@ import { FEATURE_MODULES } from './modules';
     ThrottlerModule.forRootAsync({
       imports: [ThrottlerStorageModule],
       inject: [RedisThrottlerStorage],
-      useFactory: (storage: RedisThrottlerStorage) => ({ storage, throttlers: [{ name: 'default', ttl: 60_000, limit: process.env.NODE_ENV === 'test' ? 10_000 : Number(process.env.RATE_LIMIT_PER_MINUTE ?? 300) }] }),
+      useFactory: (storage: RedisThrottlerStorage) => ({ storage, throttlers: rateLimitThrottlers() }),
     }),
     ...FEATURE_MODULES,
   ],
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // AuthGuard runs first so the throttler can count authenticated traffic per user (SEC-12).
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
+    // RLS stage 2: clinic-scoped requests run with the tenant set on every query (docs/RLS.md).
+    { provide: APP_INTERCEPTOR, useClass: TenantScopeInterceptor },
   ],
 })
 export class AppModule implements NestModule {

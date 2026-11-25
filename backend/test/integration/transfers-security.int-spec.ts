@@ -37,7 +37,7 @@ describe('Ownership transfer, password policy & grounded assistant', () => {
       expect((await reg('Qwertyuiop123').expect(422)).body.error.code).toBe('PASSWORD_TOO_COMMON');
       expect((await reg('Aaaaaaaaaa11').expect(422)).body.error.code).toBe('PASSWORD_TOO_SIMPLE');
       expect((await reg('Robin-Garden42', uniqueEmail(), 'Robin').expect(422)).body.error.code).toBe('PASSWORD_PERSONAL');
-      await reg('Copper-Lantern-Fig7').expect(201);
+      await reg('Copper-Lantern-Fig7').expect(202);
     });
     it('applies the policy to password changes', async () => {
       const u = await registerUser(app);

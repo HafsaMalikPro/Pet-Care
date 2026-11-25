@@ -1,5 +1,5 @@
 import {
-  CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand,
+  CompleteMultipartUploadCommand, CopyObjectCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand,
   HeadObjectCommand, PutObjectCommand, S3Client, S3ClientConfig, UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -7,9 +7,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import { createReadStream, promises as fs } from 'fs';
+import { Readable } from 'stream';
 import { homedir } from 'os';
 import { dirname, join, resolve, sep } from 'path';
-import type { Readable } from 'stream';
 import { AppError } from '../../common/errors';
 import { hmac, safeEqual } from '../../common/utils/crypto';
 
@@ -97,7 +97,8 @@ export class StorageService {
     const created = await this.s3!.send(new CreateMultipartUploadCommand({ Bucket: this.bucket, Key: key, ContentType: mimeType }));
     const urls = await Promise.all(
       Array.from({ length: parts }, (_, i) =>
-        getSignedUrl(this.s3!, new UploadPartCommand({ Bucket: this.bucket, Key: key, UploadId: created.UploadId, PartNumber: i + 1 }), { expiresIn: 3600 }),
+        // Part URLs live long enough for a slow connection, not an hour (SEC-01); they only ever target a quarantine key.
+        getSignedUrl(this.s3!, new UploadPartCommand({ Bucket: this.bucket, Key: key, UploadId: created.UploadId, PartNumber: i + 1 }), { expiresIn: Math.max(this.ttl, 900) }),
       ),
     );
     return { uploadId: created.UploadId!, partUrls: urls };
@@ -139,6 +140,46 @@ export class StorageService {
       return Buffer.concat(chunks);
     }
     return fs.readFile(this.localPath(key));
+  }
+
+  /** Streams an object without buffering it (PERF-07). */
+  async getObjectStream(key: string): Promise<Readable> {
+    if (this.driver === 's3') {
+      const res = await this.s3!.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      return res.Body as Readable;
+    }
+    return createReadStream(this.localPath(key));
+  }
+
+  /**
+   * Server-side copy (SEC-01): uploaded bytes are snapshotted to a key no signed URL was ever issued for, so the
+   * uploader cannot replace them after verification.
+   */
+  async copyObject(from: string, to: string) {
+    if (this.driver === 's3') {
+      await this.s3!.send(new CopyObjectCommand({ Bucket: this.bucket, Key: to, CopySource: `${this.bucket}/${from.split('/').map(encodeURIComponent).join('/')}` }));
+      return;
+    }
+    const dest = this.localPath(to);
+    await fs.mkdir(dirname(dest), { recursive: true });
+    await fs.copyFile(this.localPath(from), dest);
+  }
+
+  /** Local driver only: removes quarantine files older than `olderThanMs` (S3/R2 use a bucket lifecycle rule instead). */
+  async purgeLocalPrefix(prefix: string, olderThanMs: number): Promise<number> {
+    if (this.driver !== 'local') return 0;
+    const base = this.localPath(`${prefix}/.keep`).replace(/\/\.keep$/, '');
+    let removed = 0;
+    const walk = async (dir: string): Promise<void> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const e of entries) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) await walk(p);
+        else if (Date.now() - (await fs.stat(p)).mtimeMs > olderThanMs) { await fs.unlink(p).catch(() => undefined); removed++; }
+      }
+    };
+    await walk(base);
+    return removed;
   }
 
   async headObject(key: string): Promise<{ size: number } | null> {
