@@ -88,10 +88,28 @@ describe('PERF-02 runtime database URL', () => {
 });
 
 describe('SEC-15/SEC-19 production configuration', () => {
-  const base = { NODE_ENV: 'production', DATABASE_URL: 'x', REDIS_URL: 'x', JWT_ACCESS_SECRET: 'p'.repeat(40), STORAGE_SIGNING_SECRET: 's'.repeat(40), EMAIL_DRIVER: 'smtp', STORAGE_DRIVER: 's3', CORS_ORIGINS: 'https://app.example.com', MFA_ENCRYPTION_KEY: 'm'.repeat(40) };
+  const base = { NODE_ENV: 'production', DATABASE_URL: 'x', REDIS_URL: 'x', JWT_ACCESS_SECRET: 'p'.repeat(40), STORAGE_SIGNING_SECRET: 's'.repeat(40), EMAIL_DRIVER: 'smtp', SMTP_URL: 'smtps://user:pass@smtp.example.com', STORAGE_DRIVER: 's3', S3_BUCKET: 'petcare-prod', CORS_ORIGINS: 'https://app.example.com', APP_URL: 'https://app.example.com', API_URL: 'https://api.example.com', COOKIE_DOMAIN: '.example.com', MFA_ENCRYPTION_KEY: 'm'.repeat(40) };
   it('requires TRUST_PROXY to be set explicitly', () => {
     expect(() => validateEnv({ ...base })).toThrow(/TRUST_PROXY/);
     expect(() => validateEnv({ ...base, TRUST_PROXY: '1' })).not.toThrow();
+  });
+  it('requires the SMTP URL and the storage bucket', () => {
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', SMTP_URL: '' })).toThrow(/SMTP_URL/);
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', S3_BUCKET: undefined })).toThrow(/S3_BUCKET/);
+  });
+  it('requires https APP_URL and API_URL', () => {
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', APP_URL: undefined })).toThrow(/APP_URL/);
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', APP_URL: 'http://localhost:3000' })).toThrow(/APP_URL/);
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', API_URL: 'http://api.example.com' })).toThrow(/API_URL/);
+  });
+  it('requires a COOKIE_DOMAIN shared by the web origins and the API host', () => {
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', COOKIE_DOMAIN: undefined })).toThrow(/COOKIE_DOMAIN/);
+    // A Vercel preview origin cannot share cookies with api.example.com
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', CORS_ORIGINS: 'https://app.example.com,https://petcare.vercel.app' })).toThrow(/petcare\.vercel\.app/);
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', API_URL: 'https://petcare-api.onrender.com' })).toThrow(/onrender/);
+    // Suffix tricks do not count as the same domain
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', APP_URL: 'https://app.notexample.com', CORS_ORIGINS: 'https://app.notexample.com' })).toThrow(/does not cover/);
+    expect(() => validateEnv({ ...base, TRUST_PROXY: '1', COOKIE_DOMAIN: 'example.com' })).not.toThrow();
   });
   it('rejects a short DATA_ENCRYPTION_KEY', () => {
     expect(() => validateEnv({ ...base, TRUST_PROXY: '1', DATA_ENCRYPTION_KEY: 'short' })).toThrow(/DATA_ENCRYPTION_KEY/);

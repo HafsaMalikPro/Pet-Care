@@ -130,7 +130,18 @@ test.describe('owner workflows', () => {
     const row = page.getByRole('row').filter({ hasText: vaccine }).first();
     await expect(row).toBeVisible();
     await shot(page, 'owner-vaccinations');
+    // Deleting asks first; cancelling keeps the record (also on the server).
     await row.getByRole('button', { name: 'Delete' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete this vaccination record?' });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirm).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('row').filter({ hasText: vaccine }).first()).toBeVisible();
+    await page.getByRole('row').filter({ hasText: vaccine }).first().getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('dialog', { name: 'Delete this vaccination record?' }).getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByText(vaccine)).toHaveCount(0);
+    await page.reload();
     await expect(page.getByText(vaccine)).toHaveCount(0);
   });
 
@@ -142,6 +153,12 @@ test.describe('owner workflows', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText(/23\.9/).first()).toBeVisible();
     await shot(page, 'owner-activity-weight');
+    // Removing a weight entry asks for confirmation before anything is deleted.
+    const entry = page.getByRole('listitem').filter({ hasText: /23\.9/ }).first();
+    await entry.getByRole('button', { name: /Delete|Remove/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Delete this weight entry?' })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByText(/23\.9/).first()).toBeVisible();
 
     await page.goto('/support');
     await page.getByRole('button', { name: /New request|Open a request|New ticket|Contact support/ }).first().click();

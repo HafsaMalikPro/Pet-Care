@@ -3,7 +3,7 @@ import { Prisma, RoleCode, UserStatus } from '@prisma/client';
 import type { AuthUser } from '../../common/authz/auth-user';
 import type { RequestMeta } from '../../common/decorators';
 import { Errors } from '../../common/errors';
-import { afterCursor, cursorPage, decodeCursor, paginate, Paginated, skipTake } from '../../common/pagination/pagination';
+import { Paginated, afterCursor, cursorPage, decodeCursor, nextCursorAfter, paginate, skipTake } from '../../common/pagination/pagination';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../../infrastructure/monitoring/audit.service';
 import { AuthCacheService } from '../permissions/auth-cache.service';
@@ -203,7 +203,7 @@ export class AdminService {
       return new Paginated(await withActors(page.data), page.meta);
     }
     const [rows, total] = await Promise.all([this.prisma.auditLog.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...skipTake(q) }), this.prisma.auditLog.count({ where })]);
-    return paginate(await withActors(rows), total, q);
+    return paginate(await withActors(rows), total, q, { nextCursor: nextCursorAfter(rows, total, q) });
   }
 
   settings() { return this.prisma.systemSetting.findMany({ orderBy: { key: 'asc' } }); }

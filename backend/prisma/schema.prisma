@@ -2162,6 +2162,7 @@ model Invoice {
 
   @@unique([clinicId, number])
   @@index([clinicId, status])
+  @@index([clinicId, createdAt(sort: Desc)])
   @@index([ownerId])
   @@index([appointmentId])
   @@index([consultationId])

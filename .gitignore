@@ -27,5 +27,7 @@ frontend/playwright-report
 
 # load test (generated access tokens for synthetic users)
 loadtest/tokens.json
+loadtest/tokens-heavy.json
+loadtest/auth-users.json
 loadtest/*.csv
 loadtest/summary-*.json

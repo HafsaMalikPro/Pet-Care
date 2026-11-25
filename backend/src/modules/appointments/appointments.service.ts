@@ -7,6 +7,7 @@ import { AppError, Errors } from '../../common/errors';
 import { paginate } from '../../common/pagination/pagination';
 import { shortReference } from '../../common/utils/crypto';
 import { zonedDateParts, zonedWallTimeToUtc, addDaysIso } from '../../common/utils/time';
+import { isDeadlock, retryOnDeadlock } from '../../infrastructure/database/deadlock-retry';
 import { IdempotencyService } from '../../infrastructure/database/idempotency.service';
 import { PrismaService, Tx } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../../infrastructure/monitoring/audit.service';
@@ -59,7 +60,11 @@ export interface BookInput {
   holdId?: string;
 }
 
-const isExclusion = (e: unknown) => e instanceof Error && (e.message.includes('23P01') || e.message.includes('exclusion constraint'));
+/**
+ * A write lost a race for an overlapping slot: the no-overlap exclusion constraint fired, or the transaction was still
+ * a deadlock victim after retries (concurrent writers on the same doctor or pet). Either way the answer is 409.
+ */
+const isExclusion = (e: unknown) => (e instanceof Error && (e.message.includes('23P01') || e.message.includes('exclusion constraint'))) || isDeadlock(e);
 
 @Injectable()
 export class AppointmentsService {
@@ -74,14 +79,15 @@ export class AppointmentsService {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
-  private async leadTimes(petId: string) {
-    const pet = await this.prisma.pet.findUnique({ where: { id: petId }, select: { primaryOwnerId: true } });
-    const pref = pet ? await this.prisma.notificationPreference.findUnique({ where: { userId_category: { userId: pet.primaryOwnerId, category: 'APPOINTMENT' } } }) : null;
+  /** Reads through `db`: inside a write transaction it must be `tx`, or each transaction would need a second pooled connection. */
+  private async leadTimes(db: Tx, petId: string) {
+    const pet = await db.pet.findUnique({ where: { id: petId }, select: { primaryOwnerId: true } });
+    const pref = pet ? await db.notificationPreference.findUnique({ where: { userId_category: { userId: pet.primaryOwnerId, category: 'APPOINTMENT' } } }) : null;
     return pref?.leadTimeMinutes ? [...new Set([pref.leadTimeMinutes, 120])] : DEFAULT_APPOINTMENT_LEADS;
   }
 
   private async afterChange(tx: Tx, a: { id: string; petId: string; clinicId: string; startAt: Date; status: AppointmentStatus; version: number }, event: string, extra: Record<string, unknown> = {}) {
-    await this.reminders.sync(tx, 'APPOINTMENT', a.id, a.version, appointmentReminders(a, await this.leadTimes(a.petId)));
+    await this.reminders.sync(tx, 'APPOINTMENT', a.id, a.version, appointmentReminders(a, await this.leadTimes(tx, a.petId)));
     await this.outbox.add(tx, { type: `appointment.${event}`, aggregateType: 'appointment', aggregateId: a.id, payload: { clinicId: a.clinicId, petId: a.petId, status: a.status, version: a.version, ...extra } });
   }
 
@@ -137,9 +143,9 @@ export class AppointmentsService {
     const { startAt, endAt, doctorId } = await this.resolveSlot(dto, branch.timezone);
     await this.prisma.appointment.deleteMany({ where: { bookedById: user.id, status: 'DRAFT' } }); // one hold per user
     try {
-      const a = await this.prisma.appointment.create({
+      const a = await this.writeTx({ doctorId, petId: dto.petId }, (tx) => tx.appointment.create({
         data: { reference: shortReference('PC'), petId: dto.petId, bookedById: user.id, clinicId: dto.clinicId, branchId: dto.branchId, doctorId, serviceId: dto.serviceId, startAt, endAt, status: 'DRAFT', holdExpiresAt: new Date(Date.now() + settings.reservationHoldMinutes * 60_000) },
-      });
+      }));
       return { holdId: a.id, doctorId, startAt, endAt, expiresAt: a.holdExpiresAt };
     } catch (e) {
       if (isExclusion(e)) throw new AppError('SLOT_UNAVAILABLE', 'Someone just reserved that time. Please choose another slot.', 409);
@@ -159,7 +165,7 @@ export class AppointmentsService {
       }
       const slot = hold ? { startAt: hold.startAt, endAt: hold.endAt, doctorId: hold.doctorId } : await this.resolveSlot(dto, branch.timezone);
       try {
-        const a = await this.prisma.$transaction(async (tx) => {
+        const a = await this.writeTx({ doctorId: slot.doctorId, petId: dto.petId }, async (tx) => {
           const data = {
             status, reason: dto.reason, ownerNotes: dto.ownerNotes, attachedDocumentIds: dto.documentIds ?? [], holdExpiresAt: null,
             confirmedAt: status === 'CONFIRMED' ? new Date() : null, type: service.consultationType,
@@ -199,7 +205,7 @@ export class AppointmentsService {
     }
     const pet = await this.prisma.pet.findUniqueOrThrow({ where: { id: dto.petId } });
     try {
-      const a = await this.prisma.$transaction(async (tx) => {
+      const a = await this.writeTx({ doctorId: dto.doctorId, petId: dto.petId }, async (tx) => {
         const appt = await tx.appointment.create({ data: { reference: shortReference('PC'), petId: dto.petId, bookedById: pet.primaryOwnerId, clinicId: ctx.clinicId, branchId: dto.branchId, doctorId: dto.doctorId!, serviceId: dto.serviceId, startAt, endAt: new Date(startAt.getTime() + service.durationMinutes * 60_000), status: 'CONFIRMED', confirmedAt: new Date(), source: 'CLINIC', reason: dto.reason, type: service.consultationType } });
         await tx.appointmentService.create({ data: { appointmentId: appt.id, serviceId: service.id, price: service.price } });
         await tx.appointmentStatusHistory.create({ data: { appointmentId: appt.id, toStatus: 'CONFIRMED', changedById: user.id, reason: 'Created by clinic' } });
@@ -285,8 +291,23 @@ export class AppointmentsService {
     return a;
   }
 
-  private async move(actorId: string, a: { id: string; version: number; status: AppointmentStatus }, to: AppointmentStatus, data: Prisma.AppointmentUncheckedUpdateManyInput, reason: string | undefined, event: string, metadata?: Record<string, unknown>) {
-    const updated = await this.prisma.$transaction(async (tx) => {
+  /**
+   * Appointment write transaction. It first takes transaction-scoped advisory locks on the doctor and the pet (always
+   * in the same sorted order), so concurrent writers for the same doctor or pet queue for a few milliseconds instead
+   * of deadlocking inside the no-overlap exclusion constraints: the loser then sees the committed winner and gets a
+   * clean 409. The constraints stay the guarantee; the locks only order the contenders. A deadlock that still happens
+   * (e.g. with a writer outside this service) is retried from the start.
+   */
+  private writeTx<T>(keys: { doctorId?: string | null; petId: string }, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    const locks = [keys.doctorId && `appointment:doctor:${keys.doctorId}`, `appointment:pet:${keys.petId}`].filter((k): k is string => Boolean(k)).sort();
+    return retryOnDeadlock(() => this.prisma.$transaction(async (tx) => {
+      for (const k of locks) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${k}, 0))`;
+      return fn(tx);
+    }));
+  }
+
+  private async move(actorId: string, a: { id: string; version: number; status: AppointmentStatus; petId: string; doctorId: string | null }, to: AppointmentStatus, data: Prisma.AppointmentUncheckedUpdateManyInput, reason: string | undefined, event: string, metadata?: Record<string, unknown>) {
+    const updated = await this.writeTx({ doctorId: typeof data.doctorId === 'string' ? data.doctorId : a.doctorId, petId: a.petId }, async (tx) => {
       const r = await tx.appointment.updateMany({ where: { id: a.id, version: a.version, status: a.status }, data: { ...data, status: to, version: a.version + 1 } });
       if (!r.count) throw Errors.conflict('STALE_APPOINTMENT', 'This appointment was just changed. Reload and try again.');
       await tx.appointmentStatusHistory.create({ data: { appointmentId: a.id, fromStatus: a.status, toStatus: to, changedById: actorId, reason, metadata: (metadata ?? undefined) as Prisma.InputJsonValue | undefined } });

@@ -3,9 +3,9 @@ import { Plus_Jakarta_Sans } from 'next/font/google';
 import { connection } from 'next/server';
 import './globals.css';
 import { Providers } from './providers';
+import { SITE_URL as SITE } from '@/lib/site';
 
 const jakarta = Plus_Jakarta_Sans({ subsets: ['latin'], variable: '--font-jakarta', display: 'swap' });
-const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE),

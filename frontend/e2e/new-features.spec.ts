@@ -15,8 +15,16 @@ test('the push service worker registers under the nonce CSP, and Settings explai
   await page.getByRole('tab', { name: 'Notifications' }).click();
   const card = page.getByTestId('device-push');
   await expect(card).toBeVisible();
-  // This environment has no VAPID keys: the card says so instead of offering a switch that cannot work.
-  await expect(card.getByText(/not enabled on this PetCare deployment|does not support push/)).toBeVisible();
+  // The card must match the server's push configuration: without VAPID keys it says push is not enabled (no switch
+  // that cannot work); with keys it offers the switch, unless this browser context has no Push API at all.
+  const { enabled } = (await (await page.request.get(`${API}/api/v1/push/public-key`)).json()).data as { enabled: boolean };
+  if (enabled) {
+    await expect(card.getByRole('button', { name: 'Turn on for this device' }).or(card.getByText(/does not support push/))).toBeVisible();
+    await expect(card.getByText(/not enabled on this PetCare deployment/)).toHaveCount(0);
+  } else {
+    await expect(card.getByText(/not enabled on this PetCare deployment|does not support push/)).toBeVisible();
+    await expect(card.getByRole('button', { name: /Turn on/ })).toHaveCount(0);
+  }
   expect(violations).toEqual([]);
 });
 

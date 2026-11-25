@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { localToIso, nowLocal, QuickFormDialog } from '@/components/forms/quick-form';
 import { PetScopeBar } from '@/components/pets/pet-scope-bar';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState , QueryBoundary } from '@/components/ui/states';
@@ -41,14 +42,16 @@ function GroomingInner() {
   const dental = useQuery({ queryKey: petKeys.sub(petId ?? '', 'dental'), queryFn: () => api.get<Entry[]>(`/pets/${petId}/dental`), enabled: Boolean(petId) });
   const delG = useMutation({ mutationFn: (id: string) => api.delete(`/grooming-logs/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: petKeys.sub(petId!, 'grooming') }) });
   const delD = useMutation({ mutationFn: (id: string) => api.delete(`/dental-logs/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: petKeys.sub(petId!, 'dental') }) });
+  const { ask, dialog: confirmDialog } = useConfirm();
   return (
     <>
+      {confirmDialog}
       <PageHeader title="Grooming & dental care" description="Baths, nails, ears, brushing, professional grooming and dental hygiene, with reminders for the next session." />
       <PetScopeBar scope={scope} />
       {petId && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <List title="Grooming" query={grooming} onDelete={(id) => delG.mutate(id)} onAdd={() => setOpen('grooming')} />
-          <List title="Dental care" query={dental} onDelete={(id) => delD.mutate(id)} onAdd={() => setOpen('dental')} />
+          <List title="Grooming" query={grooming} onDelete={(id) => ask({ title: 'Delete this grooming entry?', run: () => delG.mutateAsync(id) })} onAdd={() => setOpen('grooming')} />
+          <List title="Dental care" query={dental} onDelete={(id) => ask({ title: 'Delete this dental care entry?', run: () => delD.mutateAsync(id) })} onAdd={() => setOpen('dental')} />
         </div>
       )}
       {petId && <QuickFormDialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)} title={open === 'dental' ? 'Log dental care' : 'Log grooming'}

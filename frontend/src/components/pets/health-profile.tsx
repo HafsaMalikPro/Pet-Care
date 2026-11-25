@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -60,10 +61,12 @@ function Section<T extends { id: string }>({ title, items, render, path, fields,
   const invalidate = () => qc.invalidateQueries({ queryKey: petKeys.detail(petId) });
   const add = useMutation({ mutationFn: (v: Record<string, string>) => api.post(`/pets/${petId}/${path}`, v), onSuccess: () => { invalidate(); toast.success(`${title}: saved`); } });
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/pets/${petId}/${path}/${id}`), onSuccess: () => { invalidate(); toast.success('Removed'); } });
+  const { ask, dialog: confirmDialog } = useConfirm();
   // PATCH sends the whole entry; cleared optional fields are sent as absent.
   const upd = useMutation({ mutationFn: (v: { id: string; values: Record<string, string> }) => api.patch(`/pets/${petId}/${path}/${v.id}`, v.values), onSuccess: () => { invalidate(); toast.success(`${title}: updated`); } });
   return (
     <Card>
+      {confirmDialog}
       <CardHeader><CardTitle>{title}</CardTitle>{canEdit && <RecordDialog title={`Add ${title.toLowerCase()}`} fields={fields} loading={add.isPending} onSubmit={(v) => add.mutateAsync(v)} trigger={<Button size="sm" variant="outline"><Plus /> Add</Button>} />}</CardHeader>
       <CardContent>
         {!items.length ? <p className="text-sm text-muted-foreground">None recorded.</p> : (
@@ -74,7 +77,7 @@ function Section<T extends { id: string }>({ title, items, render, path, fields,
                 {canEdit && (removable ? removable(i) : true) && (
                   <div className="flex shrink-0">
                     {toValues && <RecordDialog title={`Edit ${title.toLowerCase()}`} fields={fields} loading={upd.isPending} initial={toValues(i)} onSubmit={(v) => upd.mutateAsync({ id: i.id, values: v })} trigger={<Button size="icon" variant="ghost" aria-label="Edit"><Pencil className="text-muted-foreground" /></Button>} />}
-                    <Button size="icon" variant="ghost" aria-label="Remove" onClick={() => del.mutate(i.id)} disabled={del.isPending}><Trash2 className="text-muted-foreground" /></Button>
+                    <Button size="icon" variant="ghost" aria-label="Remove" onClick={() => ask({ title: `Remove this entry from ${title.toLowerCase()}?`, description: 'It is removed from the pet’s health profile.', confirmLabel: 'Remove', run: () => del.mutateAsync(i.id) })} disabled={del.isPending}><Trash2 className="text-muted-foreground" /></Button>
                   </div>
                 )}
               </li>

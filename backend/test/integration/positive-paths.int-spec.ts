@@ -101,6 +101,21 @@ describe('Success paths for previously refusal-only endpoints', () => {
     await http().get(`/api/v1/pets/${pet.id}`).set(auth(from)).expect(404);
   });
 
+  it('offset page 1 of notifications returns a cursor that continues exactly where page 2 starts', async () => {
+    const u = await registerUser(app);
+    const at = Date.now();
+    // identical timestamps for some rows: the (createdAt, id) order must still be total
+    await prisma.notification.createMany({ data: Array.from({ length: 25 }, (_, i) => ({ userId: u.id, category: 'SYSTEM' as const, title: `N${i}`, body: 'b', dedupeKey: `pp:${u.id}:${i}`, createdAt: new Date(at - Math.floor(i / 3) * 1000) })) });
+    const p1 = (await http().get('/api/v1/notifications').query({ pageSize: 10 }).set(auth(u)).expect(200)).body;
+    expect(p1.meta.nextCursor).toBeTruthy();
+    const viaCursor = (await http().get('/api/v1/notifications').query({ pageSize: 10, cursor: p1.meta.nextCursor }).set(auth(u)).expect(200)).body;
+    const p2 = (await http().get('/api/v1/notifications').query({ pageSize: 10, page: 2 }).set(auth(u)).expect(200)).body;
+    expect(viaCursor.data.map((n: { id: string }) => n.id)).toEqual(p2.data.map((n: { id: string }) => n.id));
+    const last = (await http().get('/api/v1/notifications').query({ pageSize: 10, page: 3 }).set(auth(u)).expect(200)).body;
+    expect(last.data).toHaveLength(5);
+    expect(last.meta.nextCursor).toBeNull();
+  });
+
   it('POST /support/tickets/:id/messages adds the owner’s reply to their own ticket', async () => {
     const u: TestUser = await registerUser(app);
     const t = (await http().post('/api/v1/support/tickets').set(auth(u)).send({ subject: 'Reminder timing', category: 'OTHER', body: 'Reminders arrive late' }).expect(201)).body.data;

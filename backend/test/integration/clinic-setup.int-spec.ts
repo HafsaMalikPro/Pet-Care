@@ -37,6 +37,18 @@ describe('Clinic setup', () => {
     await http().patch('/api/v1/clinic/profile').set(H).send({ website: 'not a url' }).expect(422);
   });
 
+  it('records an audit entry for a profile update, with real dates and the rating (regression: Decimal/Date snapshots)', async () => {
+    const started = new Date();
+    await http().patch('/api/v1/clinic/profile').set(H).send({ description: `Audited ${Date.now()}` }).expect(200);
+    const entry = await prisma.auditLog.findFirst({ where: { entityId: clinic.clinicId, entityType: 'clinic', createdAt: { gte: started } }, orderBy: { createdAt: 'desc' } });
+    expect(entry).not.toBeNull();
+    const before = entry!.before as Record<string, unknown>;
+    expect(typeof before.createdAt).toBe('string');
+    expect(new Date(before.createdAt as string).getTime()).not.toBeNaN();
+    expect(before.ratingAverage).toBeDefined();
+    expect(Number(before.ratingAverage)).not.toBeNaN();
+  });
+
   it('adds and edits a branch, keeps the main branch active, and sets opening hours', async () => {
     const b = (await http().post('/api/v1/clinic/branches').set(H).send({ name: 'Second site', addressLine1: '2 Low St', city: 'Testville', country: 'gb', timezone: 'Europe/London' }).expect(201)).body.data;
     expect(b).toMatchObject({ name: 'Second site', country: 'GB', isMain: false });

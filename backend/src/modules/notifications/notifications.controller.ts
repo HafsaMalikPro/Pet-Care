@@ -6,7 +6,7 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, 
 import type { AuthUser } from '../../common/authz/auth-user';
 import { CurrentUser } from '../../common/decorators';
 import { Errors } from '../../common/errors';
-import { afterCursor, cursorPage, decodeCursor, paginate, PaginationQueryDto, skipTake } from '../../common/pagination/pagination';
+import { afterCursor, cursorPage, decodeCursor, nextCursorAfter, paginate, PaginationQueryDto, skipTake } from '../../common/pagination/pagination';
 import { HHMM } from '../../common/utils/time';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { PushService } from '../../infrastructure/email/push.service';
@@ -50,10 +50,10 @@ export class NotificationsController {
       return cursorPage(rows, q.pageSize);
     }
     const [rows, total] = await Promise.all([
-      this.prisma.notification.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(q), select: { id: true, category: true, title: true, body: true, link: true, readAt: true, createdAt: true } }),
+      this.prisma.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...skipTake(q), select }),
       this.prisma.notification.count({ where }),
     ]);
-    return paginate(rows, total, q);
+    return paginate(rows, total, q, { nextCursor: nextCursorAfter(rows, total, q) });
   }
 
   @Get('notifications/unread-count')

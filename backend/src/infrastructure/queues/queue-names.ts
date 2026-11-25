@@ -8,7 +8,6 @@ export const QUEUES = {
   careReminders: 'care-reminders',
   email: 'email',
   sms: 'sms',
-  pdf: 'pdf-generation',
   exports: 'medical-report-exports',
   documents: 'document-processing',
   maintenance: 'maintenance',
@@ -37,7 +36,7 @@ export const DEFAULT_JOB_OPTIONS = {
  */
 const DEFAULT_CONCURRENCY: Record<QueueName, number> = {
   'domain-events': 5, 'appointment-reminders': 5, 'vaccination-reminders': 5, 'medication-reminders': 5, 'follow-up-reminders': 5,
-  'care-reminders': 5, email: 5, sms: 5, 'pdf-generation': 1, 'medical-report-exports': 1, 'document-processing': 2, maintenance: 1,
+  'care-reminders': 5, email: 5, sms: 5, 'medical-report-exports': 1, 'document-processing': 2, maintenance: 1,
 };
 export function workerConcurrency(queue: QueueName): number {
   const raw = Number(process.env[`WORKER_CONCURRENCY_${queue.toUpperCase().replace(/-/g, '_')}`]);

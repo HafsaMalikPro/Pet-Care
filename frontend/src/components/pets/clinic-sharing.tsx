@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
@@ -29,6 +30,7 @@ export function ClinicSharing({ petId, isOwner }: { petId: string; isOwner: bool
   const invalidate = () => qc.invalidateQueries({ queryKey: petKeys.sub(petId, 'shares') });
   const grant = useMutation({ mutationFn: () => api.post(`/pets/${petId}/clinic-access`, { clinicId, scope, expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59`).toISOString() : undefined }), onSuccess: () => { invalidate(); toast.success('Access granted'); setClinicId(''); } });
   const revoke = useMutation({ mutationFn: (cid: string) => api.delete(`/pets/${petId}/clinic-access/${cid}`), onSuccess: () => { invalidate(); toast.success('Access revoked'); } });
+  const { ask, dialog: confirmDialog } = useConfirm();
   if (!isOwner) return <InlineAlert>Only the pet’s owner can manage clinic sharing.</InlineAlert>;
   if (q.isLoading) return <CardSkeleton />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
@@ -36,6 +38,7 @@ export function ClinicSharing({ petId, isOwner }: { petId: string; isOwner: bool
   const candidates = q.data!.clinicsVisited.filter((c) => !activeIds.has(c.id));
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
+      {confirmDialog}
       <Card>
         <CardHeader><div><CardTitle>Who can see this pet’s history</CardTitle><CardDescription>Clinics you book with can always see the records they created plus allergies, conditions and vaccinations. Grant full access to share the complete history.</CardDescription></div></CardHeader>
         <CardContent>
@@ -47,7 +50,7 @@ export function ClinicSharing({ petId, isOwner }: { petId: string; isOwner: bool
                     <p className="font-medium">{g.clinic.name}</p>
                     <p className="text-muted-foreground">{g.scope === 'FULL' ? 'Full medical history' : 'Basic safety profile'} · since {fmtDate(g.createdAt)}{g.expiresAt ? ` · until ${fmtDate(g.expiresAt)}` : ''}</p>
                   </div>
-                  {g.active ? <Button size="sm" variant="outline" onClick={() => revoke.mutate(g.clinic.id)} loading={revoke.isPending && revoke.variables === g.clinic.id}>Revoke</Button> : <Badge>{g.revokedAt ? 'Revoked' : 'Expired'}</Badge>}
+                  {g.active ? <Button size="sm" variant="outline" onClick={() => ask({ title: `Stop sharing with ${g.clinic.name}?`, description: 'The clinic loses access to this pet’s history straight away. Records it created stay with the clinic. You can share again later.', confirmLabel: 'Revoke access', run: () => revoke.mutateAsync(g.clinic.id) })} loading={revoke.isPending && revoke.variables === g.clinic.id}>Revoke</Button> : <Badge>{g.revokedAt ? 'Revoked' : 'Expired'}</Badge>}
                 </li>
               ))}
             </ul>

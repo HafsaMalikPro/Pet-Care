@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { safeNext } from '@/lib/safe-redirect';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -27,7 +27,8 @@ type Values = z.infer<typeof schema>;
  * creates no session: the user verifies their email, then signs in.
  */
 export default function RegisterPage() {
-  const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm<Values>({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<Values>({ resolver: zodResolver(schema) });
+  const acceptTerms = useWatch({ control, name: 'acceptTerms' });
   const signup = useMutation({
     mutationFn: (v: Values) => api.post<{ sent: true }>('/auth/register', { ...v, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, unitSystem: navigator.language === 'en-US' ? 'IMPERIAL' : 'METRIC' }),
     meta: { silent: true },
@@ -60,7 +61,7 @@ export default function RegisterPage() {
         </Field>
         <div>
           <label className="flex items-start gap-2 text-sm">
-            <Checkbox className="mt-0.5" checked={watch('acceptTerms') === true} onCheckedChange={(c) => setValue('acceptTerms', (c === true) as true, { shouldValidate: true })} />
+            <Checkbox className="mt-0.5" checked={acceptTerms === true} onCheckedChange={(c) => setValue('acceptTerms', (c === true) as true, { shouldValidate: true })} />
             <span>I agree to the <Link href="/terms" className="text-primary underline" target="_blank">Terms of Service</Link> and <Link href="/privacy" className="text-primary underline" target="_blank">Privacy Policy</Link>.</span>
           </label>
           {errors.acceptTerms && <p role="alert" className="mt-1 text-xs font-medium text-danger">{errors.acceptTerms.message}</p>}

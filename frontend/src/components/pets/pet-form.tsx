@@ -3,7 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
@@ -47,7 +47,7 @@ export function PetForm({ pet }: { pet?: PetDetail }) {
   const { me } = useSession();
   const units = me?.profile.unitSystem ?? 'METRIC';
   const species = useSpecies();
-  const { register, handleSubmit, watch, setValue, reset, formState: { errors, isDirty } } = useForm<Values>({
+  const { register, handleSubmit, control, setValue, reset, formState: { errors, isDirty } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { gender: 'UNKNOWN', neuterStatus: 'UNKNOWN', ageMode: 'dob', speciesCode: '' },
   });
@@ -61,8 +61,7 @@ export function PetForm({ pet }: { pet?: PetDetail }) {
       previousVeterinarian: pet.previousVeterinarian ?? '', specialCareInstructions: pet.specialCareInstructions ?? '', foodPreferences: pet.foodPreferences ?? '', dietaryRestrictions: pet.dietaryRestrictions ?? '',
     });
   }, [pet, reset, units]);
-  const speciesCode = watch('speciesCode');
-  const ageMode = watch('ageMode');
+  const [speciesCode, ageMode, breedId] = useWatch({ control, name: ['speciesCode', 'ageMode', 'breedId'] });
   const breeds = useBreeds(speciesCode || undefined);
 
   const save = useMutation({
@@ -105,7 +104,7 @@ export function PetForm({ pet }: { pet?: PetDetail }) {
               {breeds.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </Select>
           </Field>
-          {!watch('breedId') && <Field label="Breed (free text)" htmlFor="breedText"><Input id="breedText" {...register('breedText')} placeholder="e.g. Cockapoo" /></Field>}
+          {!breedId && <Field label="Breed (free text)" htmlFor="breedText"><Input id="breedText" {...register('breedText')} placeholder="e.g. Cockapoo" /></Field>}
           <Field label="Sex" htmlFor="gender"><Select id="gender" {...register('gender')}><option value="UNKNOWN">Unknown</option><option value="MALE">Male</option><option value="FEMALE">Female</option></Select></Field>
           <Field label="Neutering status" htmlFor="neuterStatus"><Select id="neuterStatus" {...register('neuterStatus')}><option value="UNKNOWN">Unknown</option><option value="NEUTERED">Neutered / spayed</option><option value="INTACT">Intact</option></Select></Field>
           <div className="space-y-1.5 sm:col-span-2">

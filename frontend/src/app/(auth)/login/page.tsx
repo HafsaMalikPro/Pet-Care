@@ -6,7 +6,7 @@ import { API_BASE } from '@/lib/config';
 import { safeNext } from '@/lib/safe-redirect';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -29,7 +29,8 @@ function LoginForm() {
   const [needMfa, setNeedMfa] = useState(false);
   const next = safeNext(params.get('next'));
   const providers = useQuery({ queryKey: ['auth-providers'], queryFn: () => api.get<{ google: boolean }>('/auth/providers'), meta: { silent: true } });
-  const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { remember: true, email: '', password: '' } });
+  const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { remember: true, email: '', password: '' } });
+  const remember = useWatch({ control, name: 'remember' });
   const login = useMutation({
     mutationFn: (v: Values) => api.post<{ user: Me }>('/auth/login', { ...v, mfaCode: v.mfaCode || undefined }),
     meta: { silent: true },
@@ -61,7 +62,7 @@ function LoginForm() {
           </Field>
         )}
         <div className="flex items-center justify-between">
-          <label className="flex items-center gap-2 text-sm"><Checkbox checked={watch('remember')} onCheckedChange={(c) => setValue('remember', c === true)} /> Keep me signed in</label>
+          <label className="flex items-center gap-2 text-sm"><Checkbox checked={remember} onCheckedChange={(c) => setValue('remember', c === true)} /> Keep me signed in</label>
           <Link href="/forgot-password" className="text-sm text-primary hover:underline">Forgot password?</Link>
         </div>
         <Button type="submit" className="w-full" size="lg" loading={login.isPending}>Sign in</Button>

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { PetScopeBar } from '@/components/pets/pet-scope-bar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -66,6 +67,7 @@ function VaccinationsInner() {
   const list = useQuery({ queryKey: petKeys.sub(petId ?? '', 'vaccinations'), queryFn: () => api.get<Vaccination[]>(`/pets/${petId}/vaccinations`), enabled: Boolean(petId) });
   const upcoming = useQuery({ queryKey: ['vaccinations', 'upcoming'], queryFn: () => api.get<{ dueSoon: Vaccination[]; overdue: Vaccination[] }>('/vaccinations/upcoming') });
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/vaccinations/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: petKeys.sub(petId!, 'vaccinations') }); qc.invalidateQueries({ queryKey: ['vaccinations'] }); toast.success('Vaccination removed'); } });
+  const { ask, dialog: confirmDialog } = useConfirm();
   const certificate = async () => {
     try {
       const res = await fetch(`${API_BASE}/pets/${petId}/vaccinations/certificate`, { credentials: 'include' });
@@ -78,6 +80,7 @@ function VaccinationsInner() {
   const isOwner = pet?.isOwner !== false;
   return (
     <>
+      {confirmDialog}
       <PageHeader title="Vaccinations" description="Vaccination history, upcoming boosters and overdue alerts for every pet." actions={petId && (<><Button variant="outline" onClick={certificate}><Download /> Vaccination certificate</Button>{isOwner && <Button onClick={() => setForm({})}><Plus /> Add vaccination</Button>}</>)} />
       {upcoming.data && (upcoming.data.overdue.length > 0 || upcoming.data.dueSoon.length > 0) && (
         <div className="mb-6 grid gap-4 md:grid-cols-2">
@@ -104,7 +107,7 @@ function VaccinationsInner() {
                   <TD className="hidden md:table-cell">{v.batchNumber ?? '—'}</TD>
                   <TD className="hidden md:table-cell">{[v.administeredByName, v.clinicName].filter(Boolean).join(' · ') || '—'}</TD>
                   <TD><Badge tone={v.source === 'CLINIC' ? 'primary' : 'neutral'}>{v.source === 'CLINIC' ? 'Clinic-verified' : 'Owner-entered'}</Badge></TD>
-                  <TD className="text-right">{isOwner && v.source !== 'CLINIC' && (<div className="flex justify-end gap-1"><Button size="sm" variant="ghost" onClick={() => setForm({ existing: v })}>Edit</Button><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => del.mutate(v.id)}><Trash2 /></Button></div>)}</TD>
+                  <TD className="text-right">{isOwner && v.source !== 'CLINIC' && (<div className="flex justify-end gap-1"><Button size="sm" variant="ghost" onClick={() => setForm({ existing: v })}>Edit</Button><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => ask({ title: 'Delete this vaccination record?', description: 'It is removed from the pet’s history and its reminders stop.', run: () => del.mutateAsync(v.id) })}><Trash2 /></Button></div>)}</TD>
                 </TR>
               );
             })}</TBody>

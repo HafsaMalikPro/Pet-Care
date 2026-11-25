@@ -7,6 +7,7 @@ import { DailyBars, TrendLine } from '@/components/charts/line-chart';
 import { localToIso, nowLocal, QuickFormDialog } from '@/components/forms/quick-form';
 import { PetScopeBar } from '@/components/pets/pet-scope-bar';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader, Stat } from '@/components/ui/page-header';
 import { CardSkeleton } from '@/components/ui/skeleton';
@@ -37,12 +38,14 @@ function ActivityInner() {
   const refresh = () => ['weight', 'activity', 'activity-summary'].forEach((k) => qc.invalidateQueries({ queryKey: petKeys.sub(petId!, k) }));
   const delWeight = useMutation({ mutationFn: (id: string) => api.delete(`/weight-logs/${id}`), onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: petKeys.all }); } });
   const delAct = useMutation({ mutationFn: (id: string) => api.delete(`/activity-logs/${id}`), onSuccess: refresh });
+  const { ask, dialog: confirmDialog } = useConfirm();
   const unit = units === 'IMPERIAL' ? 'lb' : 'kg';
   const w = weights.data;
   const days = summary.data?.days ?? [];
   const week = days.slice(-7);
   return (
     <>
+      {confirmDialog}
       <PageHeader title="Weight & activity" description="Weight trends, walks and daily exercise goals. No GPS hardware required." actions={petId && <><Button variant="outline" onClick={() => setActOpen(true)}><Plus /> Log activity</Button><Button onClick={() => setWeightOpen(true)}><Scale /> Log weight</Button></>} />
       <PetScopeBar scope={scope} />
       {petId && (
@@ -64,11 +67,11 @@ function ActivityInner() {
             </Card>
             <Card>
               <CardHeader><CardTitle>Weight log</CardTitle></CardHeader>
-              <CardContent>{!w?.logs.length ? <EmptyState icon={Scale} title="No weight entries" /> : <ul className="divide-y text-sm">{w.logs.slice(0, 12).map((l) => <li key={l.id} className="flex items-center justify-between gap-2 py-2"><span>{weight(l.weightKg, units)}<span className="ml-2 text-xs text-muted-foreground">{fmtDate(l.measuredAt)}{l.source === 'CLINIC' ? ' · clinic' : ''}{l.notes ? ` · ${l.notes}` : ''}</span></span>{l.source !== 'CLINIC' && <Button size="icon" variant="ghost" aria-label="Delete" onClick={() => delWeight.mutate(l.id)}><Trash2 /></Button>}</li>)}</ul>}</CardContent>
+              <CardContent>{!w?.logs.length ? <EmptyState icon={Scale} title="No weight entries" /> : <ul className="divide-y text-sm">{w.logs.slice(0, 12).map((l) => <li key={l.id} className="flex items-center justify-between gap-2 py-2"><span>{weight(l.weightKg, units)}<span className="ml-2 text-xs text-muted-foreground">{fmtDate(l.measuredAt)}{l.source === 'CLINIC' ? ' · clinic' : ''}{l.notes ? ` · ${l.notes}` : ''}</span></span>{l.source !== 'CLINIC' && <Button size="icon" variant="ghost" aria-label="Delete" onClick={() => ask({ title: 'Delete this weight entry?', run: () => delWeight.mutateAsync(l.id) })}><Trash2 /></Button>}</li>)}</ul>}</CardContent>
             </Card>
             <Card>
               <CardHeader><CardTitle>Recent activity</CardTitle></CardHeader>
-              <CardContent><QueryBoundary query={acts}>{!acts.data?.length ? <EmptyState title="No activity logged" description="Log walks, runs and play sessions." /> : <ul className="divide-y text-sm">{acts.data.map((a) => <li key={a.id} className="flex items-center justify-between gap-2 py-2"><span>{titleCase(a.type)} · {a.durationMinutes} min{a.distanceKm ? ` · ${units === 'IMPERIAL' ? `${(Number(a.distanceKm) / 1.609).toFixed(1)} mi` : `${a.distanceKm} km`}` : ''}<span className="ml-2 text-xs text-muted-foreground">{fmtDateTime(a.startedAt)}</span></span><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => delAct.mutate(a.id)}><Trash2 /></Button></li>)}</ul>}</QueryBoundary></CardContent>
+              <CardContent><QueryBoundary query={acts}>{!acts.data?.length ? <EmptyState title="No activity logged" description="Log walks, runs and play sessions." /> : <ul className="divide-y text-sm">{acts.data.map((a) => <li key={a.id} className="flex items-center justify-between gap-2 py-2"><span>{titleCase(a.type)} · {a.durationMinutes} min{a.distanceKm ? ` · ${units === 'IMPERIAL' ? `${(Number(a.distanceKm) / 1.609).toFixed(1)} mi` : `${a.distanceKm} km`}` : ''}<span className="ml-2 text-xs text-muted-foreground">{fmtDateTime(a.startedAt)}</span></span><Button size="icon" variant="ghost" aria-label="Delete" onClick={() => ask({ title: 'Delete this activity?', run: () => delAct.mutateAsync(a.id) })}><Trash2 /></Button></li>)}</ul>}</QueryBoundary></CardContent>
             </Card>
           </div>
         </>

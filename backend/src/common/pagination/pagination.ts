@@ -72,3 +72,12 @@ export function cursorPage<T extends { createdAt: Date; id: string }>(rows: T[],
   const last = data[data.length - 1];
   return new Paginated(data, { page: 0, pageSize, total: -1, totalPages: -1, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null });
 }
+
+/**
+ * Cursor for the page after an offset page, so a client can switch to keyset paging from page 1 (offset pages must
+ * be ordered by (createdAt desc, id desc) for the cursor to continue exactly where the page ended).
+ */
+export function nextCursorAfter<T extends { createdAt: Date; id: string }>(rows: T[], total: number, q: { page: number; pageSize: number }): string | null {
+  const last = rows[rows.length - 1];
+  return last && rows.length === q.pageSize && q.page * q.pageSize < total ? encodeCursor(last.createdAt, last.id) : null;
+}

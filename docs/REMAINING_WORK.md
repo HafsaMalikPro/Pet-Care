@@ -1,52 +1,59 @@
-# PetCare: Remaining Work (prioritized)
+# PetCare: Remaining work (prioritized)
 
-_Inspection date: 2026-11-25. Every item is backed by evidence in the other status documents. Priorities: **CRITICAL** = blocks any deployment or risks losing work; **HIGH** = must be done before production; **MEDIUM** = needed for a complete, robust product; **LOW** = polish and debt._
+_Rewritten 26 November 2026 to match the current code and test results. It replaces the 25 November list, most of which has since been done (see "Closed since 25 November" below). Priorities: **BLOCKER** = no production launch without it · **HIGH** = before or right after launch · **MEDIUM** = completeness and robustness · **LOW** = polish._
 
-## CRITICAL
-| # | Item | Type | Evidence |
+## Blockers (need infrastructure, credentials or a decision from the owner)
+| # | Item | Needs | Notes |
 |---|---|---|---|
-| C1 | **Commit the hardening work and add a remote/backup.** The repository has one commit (`034ea38`) and no git remote. 93 tracked files are modified and 27 files are untracked, including 5 migrations (2 of them destructive payment-removal migrations), the RLS interceptor, rate limiter, auth cache and the new test suites. A disk failure would lose all of it. | Process | `git status`, `git remote -v` (empty) |
-| C2 | **Fix or move `test/integration/zz-inventory.int-spec.ts`.** It fails the integration suite (needs `$OUT`), so `pnpm test` and CI are red. Also fix the open handle that keeps Jest from exiting. | Testing | TESTING_STATUS §1.1 |
-| C3 | **Verify Cloudflare R2 with real credentials** (`pnpm --filter backend test:r2`) and provision the quarantine lifecycle rule. All document, photo, export and passport storage depends on it. | Integration | never run |
-| C4 | **Provision staging infrastructure:** Vercel project, VPS (Nginx, TLS, firewall, systemd for API and worker), managed PostgreSQL with PITR and the NOBYPASSRLS runtime role, private Redis (password, AOF, `noeviction`), DNS for `app.` and `api.`. The Nginx config in `docs/INFRASTRUCTURE.md` is unvalidated. | Infrastructure | nothing provisioned |
-| C5 | **Monitoring and alerting** (errors, latency, queue backlog, failed jobs, uptime). No Sentry, OpenTelemetry or Prometheus integration exists in the code. | Operations | code search |
-| C6 | **Backup/PITR restore drill on the chosen production database**, with RPO/RTO sign-off (proposed RPO ≤ 15 min, RTO ≤ 4 h). | Operations | only a local drill exists |
+| B1 | **Provision staging and production**: API/worker host with a TLS reverse proxy, managed PostgreSQL (PITR) with the `petcare_app` runtime role, private Redis, R2 buckets, DNS for `app.` and `api.` on one parent domain | Hosting accounts, domain | Procedure: `docs/DEPLOYMENT_GUIDE.md`. Nothing is provisioned. The Vercel deployment is on hold by the owner's decision. |
+| B2 | **Cloudflare R2 live check** (`pnpm --filter backend test:r2`) and the quarantine lifecycle rule | R2 bucket + token | All documents, photos, exports and passports depend on it |
+| B3 | **Real SMTP provider**: verification, password reset and invitation emails | SMTP account, sender domain with SPF/DKIM/DMARC | Verified only against a local SMTP server |
+| B4 | **Error tracking and alerting** (5xx rate, latency, queue backlog, failed jobs, worker heartbeat, uptime) | Choice of provider (e.g. Sentry, Grafana/Loki, a log platform) | Structured JSON logs with request IDs, `/health/*` endpoints and `/admin/queues` exist; nothing is connected to alerting |
+| B5 | **Backup restore drill on the production database**, with RPO/RTO sign-off | Production database | `deploy/backup/restore-drill.sh` has only been run locally |
+| B6 | **Product decision: deworming / parasite prevention.** The home page lists it, but there is no dedicated feature (only medications or notes) | Owner decision: build it or remove the claim | Not changed without approval |
 
 ## HIGH
-| # | Item | Type | Evidence |
-|---|---|---|---|
-| H1 | **Finish the Phase 4 API test matrix and BOLA sweep:** for every `:id` route, test no auth, wrong role, other user and other tenant, invalid body and unknown ID; produce `docs/API_TEST_MATRIX.md` and `docs/API_TEST_RESULTS.md`. The route dump in `zz-inventory.int-spec.ts` is the starting point. | Security / testing | in progress |
-| H2 | **Cover the 120 endpoints with no test reference.** Start with lifestyle (14), pet sub-records (13), clinic configuration (branches, departments, services, doctors), notifications (8), reviews (4), clinic prescriptions (3), treatments (2). | Testing | API_STATUS |
-| H3 | **RLS stage 2d** (deny-by-default for owner, platform and worker paths), and re-run the integration suite as the `petcare_app` NOBYPASSRLS role. | Security | docs/RLS.md; not re-run today |
-| H4 | **Seed real content:** medication catalog (currently 0), food catalog (0), blog posts (0), more library and help articles (3 + 3). The AI assistant's grounding and the prescribing UX depend on this. | Content | dev DB counts |
-| H5 | **Verify the real email provider** (SMTP) for verification, reset and invitation emails. These are verified only with the `log` driver. Registration depends on email. | Integration | `EMAIL_DRIVER=log` |
-| H6 | **Run CI for real:** add the remote, make the workflow green, and **add the frontend Vitest suite to CI** (it is not in `ci.yml`). | Testing | `.github/workflows/ci.yml` |
-| H7 | **Capacity test on staging** with production-like separation (API, DB and Redis on separate hosts). The laptop run missed the target at 1,000 VUs (p95 3.6 s). | Scalability | LOAD_TEST_RESULTS |
-| H8 | **ClamAV against a real `clamd`**, or a decision that scanning is off at launch. | Security | never run |
-| H9 | **Re-run Playwright E2E and the role smoke test** on staging once deployed (last run 9/9, not repeated in this inspection). | Testing | not run today |
+| # | Item | Notes |
+|---|---|---|
+| H1 | Git remote and a first green CI run (`.github/workflows/ci.yml`: typecheck, lint, unit, integration, Vitest, builds, E2E) | The workflow exists and has never run; 12 local commits, no remote |
+| H2 | Capacity test on staging hardware (API, DB and Redis on separate hosts) | Laptop runs are not representative: the machine was swapping (load average 13). Heavy endpoints are under 125 ms p95 at 40 VUs on 200k-row tables (`docs/LOAD_TEST_RESULTS.md`) |
+| H3 | Decide on virus scanning at launch: run a real `clamd` (`MALWARE_SCANNER=clamav`), or launch with type/signature checks only | The clamd protocol is verified against a local stand-in |
+| H4 | Production VAPID keys, if browser push is enabled | Live push is verified end to end with QA keys |
+| H5 | Seed real content: medication catalog, food catalog, blog, more library and help articles | Catalogs are empty; the AI assistant's grounding depends on the library |
+| H6 | Real-provider checks for Google sign-in and the Anthropic API (answers, latency, cost), if they are enabled at launch | Both are optional; they stay hidden or disabled without credentials |
 
 ## MEDIUM
-| # | Item | Type | Evidence |
-|---|---|---|---|
-| M1 | **Web push client:** service worker, permission prompt, `PushManager.subscribe` → `POST /push-subscriptions`, VAPID keys. Otherwise hide the "Browser push" column. | Missing feature (frontend) | FRONTEND_STATUS §7 |
-| M2 | **Add the missing UI for existing APIs:** clinic prescription view/edit/discontinue; clinic vaccination correction; treatment status update; inventory item edit; edit allergies, conditions and insurance; delete medical record; new document version; report a review; view own access tier; admin queue health; verification document download. | Integration | FRONTEND_STATUS §7 |
-| M3 | **Error states:** add `ErrorState` to `/grooming`, `/nutrition`, `/activity`, `/reports`, `/settings`, `/assistant`, `/appointments/new`, or add a global `QueryCache` error handler. Add a loading state to `/grooming` and `/clinic/calendar`. | UI | FRONTEND_STATUS §9 |
-| M4 | **Socket.IO Redis adapter and sticky sessions** before running more than one API instance. | Scalability | not installed |
-| M5 | **Real-provider checks** for Google OAuth, the Anthropic API (answer quality, latency, cost), the geocoding provider, and Twilio SMS if SMS is in scope. | Integration | all unconfigured |
-| M6 | **E2E journeys for untested areas:** admin console, laboratory, pharmacy/inventory, lifestyle logs, support, messaging end to end, reviews. | Testing | TESTING_STATUS §5 |
-| M7 | **Raise branch coverage:** backend about 50% (previous), frontend 28% (today). Low-coverage services: `pet-summary` 21%, `appointment-events` 24%, `geocoding` 25%, `reminder-content` 27%, `malware-scanner` 29%, `lifestyle` 36%, `notification.worker` 44%, `pets` 49% (previous measurement). | Testing | IMPLEMENTATION_STATUS §4 |
-| M8 | **Mobile-viewport and accessibility testing** (a Playwright mobile project, axe/Lighthouse). | UI / testing | not configured |
-| M9 | **Decide on deworming / parasite prevention:** either build it (a type, reminders and an owner page) or remove the home-page claim. | Product | not implemented |
-| M10 | **Google sign-in for native clients (PKCE)**, only if a native app is planned. | Missing feature | IMPLEMENTATION_STATUS §5 |
-| M11 | **Remove or document the 10 "unused alternative" endpoints** (owner check-in/complete/patch appointment, in-app transfer accept/decline by ID, `GET /lab-results/:id`, inline medical passport, `GET /conversations/unread`, clinic doctors/services sub-routes). | API hygiene | API_STATUS |
+| # | Item | Notes |
+|---|---|---|
+| M1 | Automated accessibility checks (axe/Lighthouse) | Responsive layouts are tested in Chrome at mobile, tablet and desktop sizes; there is no automated a11y tooling |
+| M2 | Owner-side row-level security (RLS stage 2e: households, grants, consent in policies) | Owner isolation is enforced in the application layer and covered by authorization sweeps on every route; clinic data has database RLS |
+| M3 | Sticky sessions at the proxy before running a second API instance (Socket.IO long-polling fallback only) | Live events already fan out across instances through Redis |
+| M4 | Message attachments; teleconsultation beyond a video link | Product scope |
+| M5 | Twilio SMS, if SMS is in scope | Driver written, no account |
+| M6 | Google sign-in for native clients (PKCE), only if a native app is planned | Web Google sign-in exists |
 
 ## LOW
-| # | Item | Type |
-|---|---|---|
-| L1 | Remove the dead `pdf-generation` queue (no processor or producer). | Debt |
-| L2 | Fix the 12 frontend lint warnings (`next/image`, router navigation) and the backend unused `eslint-disable`. | Debt |
-| L3 | Clean up `backend/dist.nosync/` and stale `coverage/` and `test-results/` artifacts. | Debt |
-| L4 | Teleconsultation beyond a video link, if wanted (the requirements give it no phase). | Product |
-| L5 | Message attachments. | Product |
-| L6 | Style CSP without `'unsafe-inline'`. | Security hardening |
-| L7 | Documentation: create `API_TEST_MATRIX.md` and `API_TEST_RESULTS.md` (Phase 4); refresh `IMPLEMENTATION_STATUS.md` §4, which still lists older 2026-11-24 results (for example "Frontend Vitest not recorded", 5 audit advisories) next to the newer §0. | Documentation |
+| # | Item |
+|---|---|
+| L1 | Style CSP without `'unsafe-inline'` (React style attributes and next/font need it; scripts are nonce-based) |
+| L2 | Remove or document the 10 unused alternative endpoints listed in `docs/API_STATUS.md` |
+| L3 | Clean up local build artifacts (`backend/dist.nosync/`, stale `coverage/`, `test-results/`) |
+
+## Closed since 25 November
+- **Committed** (12 commits; still no remote, see H1). The broken `zz-inventory` suite is gone; the integration suite exits cleanly.
+- **API test matrix and BOLA sweep**: every route is checked without auth, with the wrong role, as another user and as another tenant (`route-authorization`, `api-matrix`, `resource-isolation`), and 327/327 endpoints are executed by tests.
+- **Restricted-role run**: the full integration suite passes as the `petcare_app` NOBYPASSRLS role. RLS stage 2d was closed by decision (`docs/RLS.md`).
+- **Web push client** built and verified live through Google's push service.
+- **Missing UIs** for existing APIs added (clinic prescriptions, vaccination correction, treatment status, inventory edit, health-profile edit, record delete, document versions, review reports, access tier, admin queue health, verification documents).
+- **Error and loading states** on every data page (`QueryBoundary`/`ErrorState`).
+- **Medication time zones** (OPEN-01) and the **framework start-up warning** (OPEN-02).
+- **26 November** (`docs/PRODUCTION_READINESS_REPORT.md`):
+  - concurrent-booking deadlock and connection-pool starvation fixed;
+  - destructive actions now ask for confirmation;
+  - production configuration checks added (cookie domain, https URLs, SMTP and bucket settings);
+  - Docker and Vercel build configuration corrected;
+  - invoice index and pagination cursors added;
+  - SEO metadata, robots.txt and a sitemap added;
+  - the dead `pdf-generation` queue removed;
+  - all lint warnings cleared.
+- **Not needed:** the Socket.IO Redis adapter. The 25 November list asked for one, but live events already fan out through Redis.

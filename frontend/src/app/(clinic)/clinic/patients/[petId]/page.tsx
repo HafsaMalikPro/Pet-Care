@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Lock, Plus, Stethoscope } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DocumentUpload } from '@/components/forms/file-upload';
@@ -39,11 +39,12 @@ export default function PatientPage() {
   const { petId } = useParams<{ petId: string }>();
   const clinic = useClinic();
   const qc = useQueryClient();
+  const router = useRouter();
   const key = clinicKeys.sub(clinic.clinicId, 'patient', petId);
   const q = useQuery({ queryKey: key, queryFn: () => api.get<PatientDetail>(`/clinic/patients/${petId}`, { clinic: true }) });
   const [dialog, setDialog] = useState<'allergy' | 'condition' | 'vaccination' | null>(null);
   const [fixVacc, setFixVacc] = useState<PatientDetail['vaccinations'][number] | null>(null);
-  const start = useMutation({ mutationFn: () => api.post<{ id: string }>('/clinic/consultations', { petId }, { clinic: true }), onSuccess: (c) => { window.location.href = `/clinic/consultations/${c.id}`; } });
+  const start = useMutation({ mutationFn: () => api.post<{ id: string }>('/clinic/consultations', { petId }, { clinic: true }), onSuccess: (c) => router.push(`/clinic/consultations/${c.id}`) });
   if (q.isLoading) return <CardSkeleton rows={6} />;
   if (q.isError || !q.data) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const { pet, owner, access } = q.data;

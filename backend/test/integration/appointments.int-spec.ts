@@ -64,6 +64,17 @@ describe('Appointment booking & lifecycle', () => {
     await book(owner, { ...body, reason: 'different' }, key).expect(422);
   });
 
+  it('answers every contender under heavy contention with 201 or 409, never a server error', async () => {
+    // Regression: concurrent inserts into the no-overlap exclusion constraint deadlocked (40P01) and timed out (P2028).
+    const startAt = await freshSlot();
+    const owners = await Promise.all(Array.from({ length: 12 }, () => registerUser(app)));
+    const pets = await Promise.all(owners.map((o) => createPet(app, o)));
+    const results = await Promise.all(owners.map((o, i) => book(o, bookBody(pets[i].id, startAt))));
+    expect(results.map((r) => r.status).filter((s) => s !== 201 && s !== 409)).toEqual([]);
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 409).every((r) => r.body.error.code === 'SLOT_UNAVAILABLE')).toBe(true);
+  });
+
   it('lets exactly one of many simultaneous bookings for the same slot succeed', async () => {
     const startAt = await freshSlot();
     const owners = await Promise.all(Array.from({ length: 6 }, () => registerUser(app)));
