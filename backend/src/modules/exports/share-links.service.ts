@@ -25,17 +25,17 @@ const status = (l: { revokedAt: Date | null; expiresAt: Date }): ShareLinkStatus
 export class ShareLinksService {
   constructor(private readonly prisma: PrismaService, private readonly access: AccessService, private readonly exports: ExportsService, private readonly audit: AuditService) {}
 
-  async create(u: AuthUser, petId: string, d: { label?: string; expiresInDays?: number; includeOwnerContact?: boolean }, meta: RequestMeta) {
+  async create(u: AuthUser, petId: string, d: { label?: string; expiresInDays?: number; includeOwnerContact?: boolean; scope?: 'SUMMARY' | 'VACCINATIONS' }, meta: RequestMeta) {
     await this.access.assertPet(u, petId, 'OWNER');
     const active = await this.prisma.petShareLink.count({ where: { petId, revokedAt: null, expiresAt: { gt: new Date() } } });
     if (active >= 20) throw Errors.conflict('TOO_MANY_SHARE_LINKS', 'This pet already has 20 active share links. Revoke some before creating more.');
     const token = randomToken(32);
     const link = await this.prisma.petShareLink.create({
-      data: { petId, createdById: u.id, tokenHash: sha256(token), label: d.label?.trim() || null, includeOwnerContact: Boolean(d.includeOwnerContact), expiresAt: new Date(Date.now() + (d.expiresInDays ?? 7) * DAY) },
+      data: { petId, createdById: u.id, tokenHash: sha256(token), label: d.label?.trim() || null, includeOwnerContact: Boolean(d.includeOwnerContact), scope: d.scope ?? 'SUMMARY', expiresAt: new Date(Date.now() + (d.expiresInDays ?? 7) * DAY) },
     });
-    await this.audit.log({ actorId: u.id, action: 'pet.share_link_create', entityType: 'pet', entityId: petId, metadata: { linkId: link.id, label: link.label, expiresAt: link.expiresAt, includeOwnerContact: link.includeOwnerContact }, meta });
+    await this.audit.log({ actorId: u.id, action: 'pet.share_link_create', entityType: 'pet', entityId: petId, metadata: { linkId: link.id, label: link.label, scope: link.scope, expiresAt: link.expiresAt, includeOwnerContact: link.includeOwnerContact }, meta });
     // The token is returned once and never stored; only its hash is kept.
-    return { id: link.id, token, path: `/shared/${token}`, label: link.label, expiresAt: link.expiresAt, includeOwnerContact: link.includeOwnerContact };
+    return { id: link.id, token, path: `/shared/${token}`, label: link.label, scope: link.scope, expiresAt: link.expiresAt, includeOwnerContact: link.includeOwnerContact };
   }
 
   async list(u: AuthUser, petId: string) {
@@ -65,8 +65,12 @@ export class ShareLinksService {
       this.prisma.petShareLink.update({ where: { id: link.id }, data: { accessCount: { increment: 1 }, lastAccessedAt: new Date() } }),
       this.prisma.petShareAccess.create({ data: { linkId: link.id, userAgent: userAgent?.slice(0, 200) } }),
     ]);
+    const head = { generatedAt: p.generatedAt, isDemo: p.isDemo, sharedBy: link.includeOwnerContact ? p.owner : { name: p.owner.name }, label: link.label, expiresAt: link.expiresAt, scope: link.scope, pet: p.pet, identifiers: p.identifiers };
+    // Vaccination proof (boarding, groomers, daycare): nothing beyond identity and vaccinations.
+    if (link.scope === 'VACCINATIONS') return { schema: 'petcare.vaccination-proof/v1', ...head, vaccinations: p.vaccinations, emergencyContacts: link.includeOwnerContact ? p.emergencyContacts : [] };
     return {
       schema: 'petcare.vet-summary/v1',
+      scope: link.scope,
       generatedAt: p.generatedAt,
       isDemo: p.isDemo,
       sharedBy: link.includeOwnerContact ? p.owner : { name: p.owner.name },

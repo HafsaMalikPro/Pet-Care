@@ -55,6 +55,7 @@ export class MaintenanceWorker extends WorkerHost implements OnApplicationBootst
     await every('purge-ai-conversations', 60 * 60_000);
     await every('purge-email-outbox', 6 * 60 * 60_000);
     await every('purge-upload-quarantine', 6 * 60 * 60_000);
+    await every('expire-abandoned-uploads', 60 * 60_000);
   }
 
   async process(job: Job) {
@@ -69,6 +70,7 @@ export class MaintenanceWorker extends WorkerHost implements OnApplicationBootst
       case 'purge-email-outbox': return this.mailer.purge();
       // Orphaned uploads (abandoned, or re-sent after processing). Local driver only; S3/R2 use a lifecycle rule on quarantine/.
       case 'purge-upload-quarantine': return this.storage.purgeLocalPrefix(QUARANTINE_PREFIX, 24 * 3600_000);
+      case 'expire-abandoned-uploads': return this.expireAbandonedUploads();
     }
   }
 
@@ -94,6 +96,18 @@ export class MaintenanceWorker extends WorkerHost implements OnApplicationBootst
       if (events.length < OUTBOX_BATCH) break;
     }
     return total;
+  }
+
+  /**
+   * Uploads that were started but never completed (connection lost, tab closed) would otherwise sit in a pet's
+   * documents as "Processing…" forever. After 24 hours they are marked REJECTED with a reason; the rows are kept
+   * (no file data was ever stored for them). Documents that already have an available version are untouched.
+   */
+  async expireAbandonedUploads(olderThanMs = 24 * 3600_000) {
+    const cutoff = new Date(Date.now() - olderThanMs);
+    const versions = await this.prisma.documentVersion.updateMany({ where: { uploadStatus: 'PENDING_UPLOAD', createdAt: { lt: cutoff } }, data: { uploadStatus: 'REJECTED', rejectReason: 'Upload was not completed' } });
+    const docs = await this.prisma.medicalDocument.updateMany({ where: { status: 'PENDING_UPLOAD', createdAt: { lt: cutoff } }, data: { status: 'REJECTED' } });
+    return { versions: versions.count, documents: docs.count };
   }
 
   async expireReservations() {

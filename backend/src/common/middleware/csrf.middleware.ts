@@ -5,7 +5,12 @@ import { randomToken, safeEqual } from '../utils/crypto';
 import { COOKIE } from '../../modules/auth/auth.cookies';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
-const EXEMPT: RegExp[] = [];
+/**
+ * Routes authorized by a signed token in the URL and never by the session cookie, so a forged cross-site request
+ * gains nothing from the cookie it carries. Signed local-storage uploads (PUT /files/:token) belong here: the browser
+ * sends them same-origin with the session cookie attached, but without the CSRF header.
+ */
+const EXEMPT: RegExp[] = [/^\/api\/v1\/files\/[^/?#]+(?:\?[^#]*)?$/];
 
 /**
  * Double-submit CSRF protection for cookie-authenticated requests.

@@ -28,7 +28,7 @@ export class PetSummaryService {
       this.prisma.labOrder.findMany({ where: { petId: { in: medIds }, status: { in: ['REQUESTED', 'SCHEDULED', 'SAMPLE_COLLECTED', 'PROCESSING'] } }, take: 5, include: { pet: { select: { id: true, name: true } }, items: { select: { testName: true } }, clinic: { select: { name: true } } } }),
       this.prisma.medicalRecord.findMany({ where: { petId: { in: medIds }, deletedAt: null }, orderBy: { occurredAt: 'desc' }, take: 5, select: { id: true, title: true, occurredAt: true, source: true, verificationStatus: true, recordType: true, pet: { select: { id: true, name: true } } } }),
       this.prisma.weightLog.findMany({ where: { petId: { in: ids } }, orderBy: { measuredAt: 'desc' }, take: 60, select: { petId: true, weightKg: true, measuredAt: true } }),
-      this.prisma.notification.count({ where: { userId: user.id, readAt: null } }),
+      this.prisma.notification.count({ where: { userId: user.id, readAt: null, inAppVisible: true } }),
       // Scheduled care reminders (medication doses are shown separately as today's doses).
       this.prisma.reminder.findMany({ where: { petId: { in: medIds }, status: 'SCHEDULED', sourceType: { not: 'MEDICATION' }, scheduledFor: { gte: now, lte: in60 } }, orderBy: { scheduledFor: 'asc' }, take: 8, select: { id: true, sourceType: true, kind: true, scheduledFor: true, pet: { select: { id: true, name: true } } } }),
       // Preventive care that is overdue or due within 14 days: overdue plans have no future reminder left to show.

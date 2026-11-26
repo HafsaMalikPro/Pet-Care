@@ -107,6 +107,20 @@ Part of the "before" difference is noise, because the machine was shared. The in
 ### Owner read workload at 100, 250 and 500 VUs: not conclusive
 The 26 November reruns of `petcare.k6.js` had 0 errors and 0 cross-user leaks. But this laptop was swapping (about 4 GB of swap, load average 13), while also running the QA web app, API, worker and Chrome. The latency figures (p95 0.8–9 s) therefore measure the laptop, not PetCare, and are not reported as results. A rerun with the QA stack stopped was cancelled. The sign-in load script (`loadtest/auth.k6.js`, real argon2id parameters) is ready but has not been run. Capacity remains to be measured on staging (below).
 
+## 1,000 concurrent users, after this round's changes (2026-11-26)
+Owner workload (`petcare.k6.js`): 1,000 VUs, 90 s hold, two API instances (ports 4100 and 4101) as the NOBYPASSRLS runtime role, the PetCare QA stack stopped. **The laptop was shared** with another project's running backend, with 5.2 GB of swap in use and a load average of 8 to 20.
+
+| Measure | Result |
+|---|---|
+| Requests | 31,739 (255/s) |
+| Failed requests | **0.01%** |
+| Cross-user data leaks (checked on every response) | **0** |
+| Read latency | p50 1,664 ms · p95 3,906 ms · p99 6,782 ms · max 35,963 ms |
+| API CPU (both instances) | up to 200% (all available cores) · RSS up to 319 MB · 20 DB connections |
+| Slow queries (>200 ms) | 59. Mostly primary-key lookups (users, clinics, profiles), which take a few ms when the machine is idle, so this is contention, not missing indexes. Spot check: the unread count for a user with 66,666 unread notifications runs in 24 ms (EXPLAIN ANALYZE) |
+
+**Reading:** under 1,000 concurrent users PetCare stays correct (no errors to speak of, no data crossing between users), but this machine cannot serve that load at good latency. The p95 is similar to the earlier laptop run (3.6 s). No production capacity claim is made; the staging test below is still required.
+
 ## Next steps for a real capacity figure (staging)
 1. Separate hosts for the load generator, the API (2+ instances behind Nginx), PostgreSQL (managed, production-sized) and Redis.
 2. Size pools against `max_connections` (`docs/INFRASTRUCTURE.md`), consider PgBouncer in transaction mode.

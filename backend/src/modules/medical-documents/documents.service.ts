@@ -144,7 +144,9 @@ export class DocumentsService {
 
   private list(where: { petId: string; clinicId?: string; category?: DocumentCategory }) {
     return this.prisma.medicalDocument.findMany({
-      where: { ...where, deletedAt: null, status: { in: ['AVAILABLE', 'PROCESSING', 'PENDING_UPLOAD'] } },
+      // An unfinished first upload is shown only while it can still complete (signed upload URLs last at most an hour),
+      // so an interrupted upload never lingers as a blank "Processing…" entry.
+      where: { ...where, deletedAt: null, OR: [{ status: { in: ['AVAILABLE', 'PROCESSING'] } }, { status: 'PENDING_UPLOAD', createdAt: { gt: new Date(Date.now() - 3_600_000) } }] },
       orderBy: { createdAt: 'desc' },
       include: { versions: { where: { uploadStatus: 'AVAILABLE' }, orderBy: { version: 'desc' }, select: { version: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true, uploadedById: true, checksumSha256: true } }, clinic: { select: { id: true, name: true } } },
     });

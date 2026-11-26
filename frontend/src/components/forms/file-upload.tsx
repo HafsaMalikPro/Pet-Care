@@ -35,26 +35,68 @@ export function DocumentUpload({ initPath, completePath, meta, onUploaded, inval
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // An upload in progress survives a failure, so Retry resumes from the failed step instead of starting over
+  // (which would create a second document). The signed URL is reused while valid; "complete" is idempotent.
+  const pendingInit = useRef<{ file: File; init: InitResponse; step: 'upload' | 'complete' } | null>(null);
+
+  async function transfer(f: File, init: InitResponse) {
+    // Network drops are retried automatically (same signed URL, short back-off); server refusals are not.
+    for (let attempt = 1; ; attempt++) {
+      try { await uploadToSignedUrl(init.upload, f, setProgress); return; } catch (e) {
+        const network = e instanceof Error && /connection/i.test(e.message);
+        if (!network || attempt >= 3) throw e;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+  }
+
+  async function finish(f: File, init: InitResponse) {
+    pendingInit.current = { file: f, init, step: 'complete' };
+    setPhase('verifying');
+    const done = await api.post<StatusResponse>(completePath ? completePath(init.document.id, init.version) : `/documents/${init.document.id}/versions/${init.version}/complete`, {}, { clinic: clinicMode });
+    pendingInit.current = null;
+    if (done.uploadStatus === 'REJECTED') throw new Error(done.rejectReason ?? 'The file was rejected');
+    setPhase('done');
+    toast.success(`${f.name} uploaded and verified`);
+    invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k }));
+    onUploaded?.(init.document.id);
+  }
+
+  const fail = (e: unknown) => { setPhase('error'); setError(e instanceof Error && !(e as { status?: number }).status ? e.message : errorMessage(e)); };
+
   async function start(f: File) {
-    setFile(f); setError(null); setProgress(0);
+    setFile(f); setError(null); setProgress(0); pendingInit.current = null;
     if (f.size > MAX) { setPhase('error'); setError(`Files can be up to ${bytes(MAX)}.`); return; }
     if (!ACCEPT.split(',').includes(f.type)) { setPhase('error'); setError('Allowed: PDF, PNG, JPEG, WebP, GIF or HEIC.'); return; }
     try {
       setPhase('hashing');
       const checksumSha256 = await sha256Hex(f);
       const init = await api.post<InitResponse>(initPath, { ...meta, fileName: f.name, mimeType: f.type, sizeBytes: f.size, checksumSha256 }, { clinic: clinicMode });
+      pendingInit.current = { file: f, init, step: 'upload' };
       setPhase('uploading');
-      await uploadToSignedUrl(init.upload, f, setProgress);
-      setPhase('verifying');
-      const done = await api.post<StatusResponse>(completePath ? completePath(init.document.id, init.version) : `/documents/${init.document.id}/versions/${init.version}/complete`, {}, { clinic: clinicMode });
-      if (done.uploadStatus === 'REJECTED') throw new Error(done.rejectReason ?? 'The file was rejected');
-      setPhase('done');
-      toast.success(`${f.name} uploaded and verified`);
-      invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k }));
-      onUploaded?.(init.document.id);
+      await transfer(f, init);
+      await finish(f, init);
     } catch (e) {
-      setPhase('error');
-      setError(e instanceof Error && !(e as { status?: number }).status ? e.message : errorMessage(e));
+      fail(e);
+    }
+  }
+
+  async function resume() {
+    const p = pendingInit.current;
+    if (!p) return file && start(file);
+    setError(null);
+    try {
+      if (p.step === 'upload') {
+        setPhase('uploading'); setProgress(0);
+        try { await transfer(p.file, p.init); } catch (e) {
+          // The signed URL expired (or was refused): begin a fresh upload of the same file.
+          if (e instanceof Error && /\((401|403|404)\)/.test(e.message)) return start(p.file);
+          throw e;
+        }
+      }
+      await finish(p.file, p.init);
+    } catch (e) {
+      fail(e);
     }
   }
 
@@ -71,6 +113,7 @@ export function DocumentUpload({ initPath, completePath, meta, onUploaded, inval
           {phase === 'verifying' && <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Verifying file integrity…</span>}
           {phase === 'done' && <span className="inline-flex items-center gap-1.5 text-success"><CheckCircle2 className="h-4 w-4" /> {file?.name} saved</span>}
           {phase === 'error' && <span role="alert" className="inline-flex items-center gap-1.5 text-danger"><XCircle className="h-4 w-4" /> {error}</span>}
+          {phase === 'error' && file && <Button type="button" size="sm" variant="ghost" className="ml-2" onClick={() => void resume()}>Retry</Button>}
         </p>
       </div>
       {phase === 'uploading' && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden><div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} /></div>}

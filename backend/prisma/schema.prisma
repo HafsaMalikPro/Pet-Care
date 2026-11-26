@@ -2110,6 +2110,8 @@ model PetShareLink {
   tokenHash           String           @unique
   label               String?
   includeOwnerContact Boolean          @default(false)
+  /// SUMMARY: medical summary for a vet · VACCINATIONS: vaccination proof only (boarding, groomers, daycare)
+  scope               String           @default("SUMMARY")
   expiresAt           DateTime
   revokedAt           DateTime?
   accessCount         Int              @default(0)
@@ -2378,14 +2380,16 @@ model Conversation {
 }
 
 model ConversationMember {
-  id             String       @id @default(uuid()) @db.Uuid
-  conversationId String       @db.Uuid
-  userId         String       @db.Uuid
-  lastReadAt     DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  conversation   Conversation @relation(fields: [conversationId], references: [id])
-  user           User         @relation(fields: [userId], references: [id])
+  id              String       @id @default(uuid()) @db.Uuid
+  conversationId  String       @db.Uuid
+  userId          String       @db.Uuid
+  lastReadAt      DateTime?
+  /// Last time this member's app received the conversation list or unread count (messages up to here are "Delivered").
+  lastDeliveredAt DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  conversation    Conversation @relation(fields: [conversationId], references: [id])
+  user            User         @relation(fields: [userId], references: [id])
 
   @@unique([conversationId, userId])
   @@index([userId])
@@ -2393,34 +2397,39 @@ model ConversationMember {
 }
 
 model Message {
-  id             String       @id @default(uuid()) @db.Uuid
-  conversationId String       @db.Uuid
-  senderId       String       @db.Uuid
-  body           String
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  conversation   Conversation @relation(fields: [conversationId], references: [id])
-  sender         User         @relation(fields: [senderId], references: [id])
+  id              String       @id @default(uuid()) @db.Uuid
+  conversationId  String       @db.Uuid
+  senderId        String       @db.Uuid
+  body            String
+  /// Client-generated id for the send; a retried request with the same id returns the stored message (no duplicates).
+  clientMessageId String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  conversation    Conversation @relation(fields: [conversationId], references: [id])
+  sender          User         @relation(fields: [senderId], references: [id])
 
+  @@unique([conversationId, senderId, clientMessageId])
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
 }
 
 model Notification {
-  id         String                 @id @default(uuid()) @db.Uuid
-  userId     String                 @db.Uuid
-  category   NotificationCategory
-  title      String
-  body       String
-  link       String?
-  data       Json?
-  dedupeKey  String                 @unique
-  readAt     DateTime?
-  createdAt  DateTime               @default(now())
-  updatedAt  DateTime               @updatedAt
-  user       User                   @relation(fields: [userId], references: [id])
-  deliveries NotificationDelivery[]
+  id           String                 @id @default(uuid()) @db.Uuid
+  userId       String                 @db.Uuid
+  category     NotificationCategory
+  title        String
+  body         String
+  link         String?
+  data         Json?
+  dedupeKey    String                 @unique
+  readAt       DateTime?
+  /// Shown in the in-app list: the user wants in-app for this category, or another channel failed (fallback).
+  inAppVisible Boolean                @default(true)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  user         User                   @relation(fields: [userId], references: [id])
+  deliveries   NotificationDelivery[]
 
   @@index([userId, createdAt])
   @@map("notifications")

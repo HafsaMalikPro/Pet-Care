@@ -53,12 +53,14 @@ export class MessagingService {
 
   async ownerList(user: AuthUser) {
     const rows = await this.prisma.conversation.findMany({ where: { ownerId: user.id }, orderBy: { lastMessageAt: 'desc' }, take: 100, include: this.include });
+    await this.markDelivered(user.id, rows.map((r) => r.id));
     return rows.map((r) => this.shape(r, user.id, true));
   }
 
   async clinicList(ctx: ClinicContext, user: AuthUser, q: { status?: 'OPEN' | 'CLOSED'; page: number; pageSize: number }) {
     const where: Prisma.ConversationWhereInput = { clinicId: ctx.clinicId, status: q.status };
     const [rows, total] = await this.tenant.run(ctx.clinicId, async (db) => [await db.conversation.findMany({ where, orderBy: { lastMessageAt: 'desc' }, ...skipTake(q), include: { ...this.include, members: { select: { userId: true, lastReadAt: true } } } }), await db.conversation.count({ where })] as const);
+    await this.markDelivered(user.id, rows.map((r) => r.id));
     const owners = await this.prisma.userProfile.findMany({ where: { userId: { in: rows.map((r) => r.ownerId) } }, select: { userId: true, firstName: true, lastName: true } });
     return paginate(rows.map((r) => ({ ...this.shape(r, user.id, false), owner: owners.find((o) => o.userId === r.ownerId) ?? null })), total, q);
   }
@@ -76,12 +78,41 @@ export class MessagingService {
       return c;
     });
     await this.publish(conv.id, dto.clinicId, user.id);
-    return this.thread(conv.id);
+    return this.thread(conv.id, 'owner');
   }
 
-  private async thread(id: string) {
-    const c = await this.prisma.conversation.findUniqueOrThrow({ where: { id }, include: { clinic: { select: { id: true, name: true } }, pet: { select: { id: true, name: true, species: { select: { name: true } } } }, messages: { orderBy: { createdAt: 'asc' }, take: 500, include: { sender: { select: SENDER } } } } });
-    return { ...c, messages: c.messages.map((m) => ({ id: m.id, body: m.body, createdAt: m.createdAt, fromClinic: m.senderId !== c.ownerId, senderName: m.sender.profile ? `${m.sender.profile.firstName} ${m.sender.profile.lastName}` : null })) };
+  /**
+   * Delivery status of each message the viewer's side sent: READ once the other side opened the thread after it,
+   * DELIVERED once the other side's app received the conversation list or unread count after it, else SENT.
+   * (PENDING and FAILED exist only on the sending device, before the server has stored the message.)
+   */
+  private async thread(id: string, side: 'owner' | 'clinic') {
+    const c = await this.prisma.conversation.findUniqueOrThrow({ where: { id }, include: { clinic: { select: { id: true, name: true } }, pet: { select: { id: true, name: true, species: { select: { name: true } } } }, members: { select: { userId: true, lastReadAt: true, lastDeliveredAt: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 500, include: { sender: { select: SENDER } } } } });
+    const ownerSent = (m: { senderId: string }) => m.senderId === c.ownerId;
+    const counterpart = c.members.filter((x) => (side === 'owner' ? x.userId !== c.ownerId : x.userId === c.ownerId));
+    const reached = (at: Date, key: 'lastReadAt' | 'lastDeliveredAt') => counterpart.some((x) => x[key] && x[key]! >= at);
+    const { members: _members, ...conv } = c;
+    return {
+      ...conv,
+      messages: c.messages.map((m) => {
+        const mine = side === 'owner' ? ownerSent(m) : !ownerSent(m);
+        return {
+          id: m.id, body: m.body, createdAt: m.createdAt, fromClinic: !ownerSent(m), clientMessageId: m.clientMessageId,
+          senderName: m.sender.profile ? `${m.sender.profile.firstName} ${m.sender.profile.lastName}` : null,
+          status: mine ? (reached(m.createdAt, 'lastReadAt') ? 'READ' : reached(m.createdAt, 'lastDeliveredAt') ? 'DELIVERED' : 'SENT') : null,
+        };
+      }),
+    };
+  }
+
+  /** The member's app has received the latest state of these conversations ("Delivered" for messages up to now). */
+  private async markDelivered(userId: string, conversationIds: string[]) {
+    if (!conversationIds.length) return;
+    const now = new Date();
+    await this.prisma.conversationMember.updateMany({ where: { userId, conversationId: { in: conversationIds } }, data: { lastDeliveredAt: now } });
+    const existing = new Set((await this.prisma.conversationMember.findMany({ where: { userId, conversationId: { in: conversationIds } }, select: { conversationId: true } })).map((m) => m.conversationId));
+    const missing = conversationIds.filter((id) => !existing.has(id));
+    if (missing.length) await this.prisma.conversationMember.createMany({ data: missing.map((conversationId) => ({ conversationId, userId, lastDeliveredAt: now })), skipDuplicates: true });
   }
 
   private async ownerConv(user: AuthUser, id: string) {
@@ -97,47 +128,70 @@ export class MessagingService {
   }
 
   private markRead(conversationId: string, userId: string) {
-    return this.prisma.conversationMember.upsert({ where: { conversationId_userId: { conversationId, userId } }, update: { lastReadAt: new Date() }, create: { conversationId, userId, lastReadAt: new Date() } });
+    const now = new Date();
+    return this.prisma.conversationMember.upsert({ where: { conversationId_userId: { conversationId, userId } }, update: { lastReadAt: now, lastDeliveredAt: now }, create: { conversationId, userId, lastReadAt: now, lastDeliveredAt: now } });
   }
 
   async ownerThread(user: AuthUser, id: string) {
     await this.ownerConv(user, id);
     await this.markRead(id, user.id);
-    return this.thread(id);
+    return this.thread(id, 'owner');
   }
 
   async clinicThread(ctx: ClinicContext, user: AuthUser, id: string) {
     await this.clinicConv(ctx, id);
     await this.markRead(id, user.id);
-    return this.thread(id);
+    return this.thread(id, 'clinic');
   }
 
-  async ownerSend(user: AuthUser, id: string, body: string) {
+  async ownerSend(user: AuthUser, id: string, body: string, clientMessageId?: string) {
     const c = await this.ownerConv(user, id);
     if (c.status === 'CLOSED') throw Errors.conflict('CONVERSATION_CLOSED', 'This conversation was closed by the clinic. Start a new one if you need help.');
-    await this.write(c.id, user.id, body);
-    await this.publish(c.id, c.clinicId, user.id);
-    return this.thread(c.id);
+    const { replay } = await this.write(c.id, user.id, body, false, clientMessageId);
+    if (!replay) await this.publish(c.id, c.clinicId, user.id);
+    return this.thread(c.id, 'owner');
   }
 
-  async clinicSend(ctx: ClinicContext, user: AuthUser, id: string, body: string) {
+  async clinicSend(ctx: ClinicContext, user: AuthUser, id: string, body: string, clientMessageId?: string) {
     const c = await this.clinicConv(ctx, id);
-    const msg = await this.write(c.id, user.id, body, c.status === 'CLOSED');
+    const { message: msg, replay } = await this.write(c.id, user.id, body, c.status === 'CLOSED', clientMessageId);
     await this.markRead(c.id, user.id);
-    const clinic = await this.prisma.clinic.findUniqueOrThrow({ where: { id: c.clinicId }, select: { name: true } });
-    await this.notifications.notify({ userIds: [c.ownerId], category: 'SYSTEM', title: `New message from ${clinic.name}`, body: body.slice(0, 140), link: `/messages?c=${c.id}`, dedupeKey: `message:${msg.id}` });
-    await this.publish(c.id, c.clinicId, c.ownerId);
-    return this.thread(c.id);
+    if (!replay) {
+      // In-app notification for every message: it is stored even when push or email delivery fails.
+      const clinic = await this.prisma.clinic.findUniqueOrThrow({ where: { id: c.clinicId }, select: { name: true } });
+      await this.notifications.notify({ userIds: [c.ownerId], category: 'SYSTEM', title: `New message from ${clinic.name}`, body: body.slice(0, 140), link: `/messages?c=${c.id}`, dedupeKey: `message:${msg.id}` });
+      await this.publish(c.id, c.clinicId, c.ownerId);
+    }
+    return this.thread(c.id, 'clinic');
   }
 
-  private async write(conversationId: string, senderId: string, body: string, reopen = false) {
+  /**
+   * Stores a message. With a clientMessageId the send is idempotent: a retry (e.g. after a timeout) returns the
+   * stored message instead of creating a second one, and no second notification is sent. Reusing an id for
+   * different text is refused.
+   */
+  private async write(conversationId: string, senderId: string, body: string, reopen = false, clientMessageId?: string): Promise<{ message: { id: string }; replay: boolean }> {
     const text = body.trim();
     if (!text) throw Errors.invalid('EMPTY_MESSAGE', 'Message cannot be empty');
-    return this.prisma.$transaction(async (tx) => {
-      const m = await tx.message.create({ data: { conversationId, senderId, body: text } });
-      await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: m.createdAt, ...(reopen ? { status: 'OPEN' } : {}) } });
+    const existing = async () => {
+      const m = clientMessageId ? await this.prisma.message.findUnique({ where: { conversationId_senderId_clientMessageId: { conversationId, senderId, clientMessageId } } }) : null;
+      if (m && m.body !== text) throw Errors.conflict('CLIENT_MESSAGE_ID_REUSED', 'This message id was already used for a different message');
       return m;
-    });
+    };
+    const prior = await existing();
+    if (prior) return { message: prior, replay: true };
+    try {
+      const message = await this.prisma.$transaction(async (tx) => {
+        const m = await tx.message.create({ data: { conversationId, senderId, body: text, clientMessageId } });
+        await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: m.createdAt, ...(reopen ? { status: 'OPEN' } : {}) } });
+        return m;
+      });
+      return { message, replay: false };
+    } catch (e) {
+      // Two identical retries raced: the unique index let one through; return it.
+      if ((e as { code?: string }).code === 'P2002') { const m = await existing(); if (m) return { message: m, replay: true }; }
+      throw e;
+    }
   }
 
   async setStatus(ctx: ClinicContext, id: string, status: 'OPEN' | 'CLOSED') {

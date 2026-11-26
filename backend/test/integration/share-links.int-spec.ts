@@ -54,6 +54,18 @@ describe('Share links for vets outside PetCare', () => {
     expect(view.sharedBy.email).toBe(owner.email);
   });
 
+  it('vaccination proof for a boarding facility shows identity and vaccinations only', async () => {
+    await http().post(`/api/v1/pets/${petId}/vaccinations`).set(auth(owner)).send({ vaccineName: 'Rabies', administeredAt: new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10) }).expect(201);
+    const link = (await share(owner, { scope: 'VACCINATIONS', label: 'Happy Paws Kennels' }).expect(201)).body.data;
+    expect(link.scope).toBe('VACCINATIONS');
+    const view = (await http().get(`/api/v1/shared/${link.token}`).expect(200)).body.data;
+    expect(view.scope).toBe('VACCINATIONS');
+    expect(view.pet.name).toBe('Pepper');
+    expect(view.vaccinations.map((v: { vaccine: string }) => v.vaccine)).toContain('Rabies');
+    for (const k of ['allergies', 'conditions', 'prescriptions', 'consultations', 'labResults', 'records', 'documents', 'weights']) expect(view[k]).toBeUndefined();
+    await share(owner, { scope: 'EVERYTHING' }).expect(422);
+  });
+
   it('answers 404 for unknown, malformed, expired and revoked links', async () => {
     await http().get(`/api/v1/shared/${'A'.repeat(43)}`).expect(404);
     await http().get('/api/v1/shared/short').expect(404);

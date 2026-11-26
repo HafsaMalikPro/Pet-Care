@@ -26,6 +26,7 @@ class ShareLinkDto {
   @ApiPropertyOptional({ description: 'Who it is for, shown in your list (e.g. "Dr Smith, Riverside Vets")' }) @IsOptional() @IsString() @MaxLength(120) label?: string;
   @ApiPropertyOptional({ minimum: 1, maximum: 30, default: 7 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(30) expiresInDays?: number;
   @ApiPropertyOptional({ description: 'Also show your name, email, phone and emergency contacts', default: false }) @IsOptional() @IsBoolean() includeOwnerContact?: boolean;
+  @ApiPropertyOptional({ enum: ['SUMMARY', 'VACCINATIONS'], default: 'SUMMARY', description: 'SUMMARY: medical summary for a vet; VACCINATIONS: vaccination proof only (boarding, groomers, daycare)' }) @IsOptional() @IsIn(['SUMMARY', 'VACCINATIONS']) scope?: 'SUMMARY' | 'VACCINATIONS';
 }
 
 @ApiTags('Medical passport & exports')

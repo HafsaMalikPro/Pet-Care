@@ -43,7 +43,7 @@ export class NotificationsController {
 
   @Get('notifications')
   async list(@CurrentUser() user: AuthUser, @Query() q: ListQuery) {
-    const where = { userId: user.id, ...(q.unread === 'true' ? { readAt: null } : {}) };
+    const where = { userId: user.id, inAppVisible: true, ...(q.unread === 'true' ? { readAt: null } : {}) };
     const select = { id: true, category: true, title: true, body: true, link: true, readAt: true, createdAt: true };
     if (q.cursor) {
       const rows = await this.prisma.notification.findMany({ where: { AND: [where, afterCursor(decodeCursor(q.cursor))] }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: q.pageSize + 1, select });
@@ -58,7 +58,7 @@ export class NotificationsController {
 
   @Get('notifications/unread-count')
   async unread(@CurrentUser() user: AuthUser) {
-    return { unread: await this.prisma.notification.count({ where: { userId: user.id, readAt: null } }) };
+    return { unread: await this.prisma.notification.count({ where: { userId: user.id, readAt: null, inAppVisible: true } }) };
   }
 
   @Post('notifications/:id/read') @HttpCode(200)
@@ -70,7 +70,7 @@ export class NotificationsController {
 
   @Post('notifications/read-all') @HttpCode(200)
   async readAll(@CurrentUser() user: AuthUser) {
-    const r = await this.prisma.notification.updateMany({ where: { userId: user.id, readAt: null }, data: { readAt: new Date() } });
+    const r = await this.prisma.notification.updateMany({ where: { userId: user.id, readAt: null, inAppVisible: true }, data: { readAt: new Date() } });
     return { updated: r.count };
   }
 

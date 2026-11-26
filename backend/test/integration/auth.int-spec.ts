@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { PrismaService } from '../../src/infrastructure/database/prisma.service';
@@ -51,6 +52,24 @@ describe('Authentication & sessions', () => {
     const wrong = await request(app.getHttpServer()).post('/api/v1/pets').set('Cookie', cookies).set('X-CSRF-Token', 'forged-token-value').send({ name: 'X', speciesCode: 'DOG' }).expect(403);
     expect(wrong.body.error.code).toBe('CSRF_TOKEN_INVALID');
     await request(app.getHttpServer()).post('/api/v1/pets').set('Cookie', cookies).set('X-CSRF-Token', csrf).send({ name: 'X', speciesCode: 'DOG' }).expect(201);
+  });
+
+  it('a signed upload sent by the browser with its session cookie needs no CSRF header; nothing else is exempt (regression)', async () => {
+    const http = () => request(app.getHttpServer());
+    const u = await registerUser(app);
+    const login = await http().post('/api/v1/auth/login').send({ email: u.email, password: u.password }).expect(200);
+    const cookies = cookieHeader(login);
+    const csrf = cookie(login, 'pc_csrf')!;
+    const pet = (await http().post('/api/v1/pets').set('Cookie', cookies).set('X-CSRF-Token', csrf).send({ name: 'Up', speciesCode: 'DOG' }).expect(201)).body.data;
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
+    const init = (await http().post(`/api/v1/pets/${pet.id}/documents`).set('Cookie', cookies).set('X-CSRF-Token', csrf).send({ title: 'Scan', category: 'OTHER', fileName: 's.pdf', mimeType: 'application/pdf', sizeBytes: pdf.length, checksumSha256: createHash('sha256').update(pdf).digest('hex') }).expect(201)).body.data;
+    // Same-origin XHR to the signed URL: cookies attached, no CSRF header (browsers do not add one).
+    await http().put(new URL(init.upload.url).pathname).set('Cookie', cookies).set('Content-Type', 'application/pdf').send(pdf).expect(200);
+    // A forged token is still refused, by the signature check.
+    await http().put('/api/v1/files/forged.token').set('Cookie', cookies).set('Content-Type', 'application/pdf').send(pdf).expect((r) => expect([400, 403, 404]).toContain(r.status));
+    // Look-alike paths are not exempt.
+    await http().post('/api/v1/files/x/../../pets').set('Cookie', cookies).send({ name: 'X', speciesCode: 'DOG' }).expect((r) => expect(r.status).not.toBe(201));
+    expect((await http().post('/api/v1/pets?next=/api/v1/files/x').set('Cookie', cookies).send({ name: 'X', speciesCode: 'DOG' }).expect(403)).body.error.code).toBe('CSRF_TOKEN_INVALID');
   });
 
   it('rejects wrong passwords without revealing whether the email exists', async () => {

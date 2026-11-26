@@ -1,5 +1,19 @@
 # PetCare: Implementation Status
 
+## Complaint-resolution round (26 November 2026)
+Details: `docs/USER_ISSUES_AND_SOLUTIONS.md` · tests: `docs/TESTING_REPORT.md` · security: `docs/SECURITY_REVIEW.md`.
+
+| Item | Status |
+|---|---|
+| Messages: idempotent sends (no duplicates on retry), Sent/Delivered/Read status, offline queue, Not sent + Retry/Edit, in-app notification for every clinic reply | **Verified**: integration (both DB roles), component tests, Chrome |
+| Uploads: **fixed 403 on every browser upload with local storage** (CSRF on signed URLs); automatic retry; resume at the failed step; abandoned uploads no longer show as blank documents and expire after 24 h | **Verified**: integration, component tests, Chrome |
+| Lab results: compare across visits (aligned tests, highlighted out-of-range values, trend) | **Verified**: unit tests (no Chrome test: one result per seeded pet) |
+| Notifications: nothing created when every channel is off; in-app hidden when off but restored if another channel fails; dead push subscriptions recorded as SKIPPED | **Verified**: integration |
+| Share links: "Vaccination proof only" scope for boarding, groomers and daycare | **Verified**: integration, Chrome |
+| Migrations | 19, all additive this round (4 new), fresh-database apply with no drift |
+| 1,000 concurrent users | Measured on the shared laptop: 0.01% errors, 0 cross-user leaks, p95 3.9 s (`docs/LOAD_TEST_RESULTS.md`). Production capacity needs staging hardware |
+
+
 ## Competitor and complaint round (26 November 2026)
 Research: `docs/COMPETITOR_RESEARCH.md`, `docs/USER_COMPLAINT_ANALYSIS.md`, `docs/REVIEW_EVIDENCE_DATABASE.md` (17 verified review quotes from App Store pages; clinic-software findings are secondary, because Capterra blocks automated access).
 

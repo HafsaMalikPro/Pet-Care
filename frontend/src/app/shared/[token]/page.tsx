@@ -13,7 +13,7 @@ import { fmtDate } from '@/lib/format';
 
 type Src = { source?: string; verification?: string };
 interface VetSummary {
-  generatedAt: string; isDemo: boolean; label: string | null; expiresAt: string;
+  generatedAt: string; isDemo: boolean; label: string | null; expiresAt: string; scope?: 'SUMMARY' | 'VACCINATIONS';
   sharedBy: { name: string | null; email?: string; phone?: string | null };
   pet: { name: string; species: string; breed: string | null; gender: string | null; dateOfBirth: string | null; weightKg: number | null; color: string | null; neuterStatus?: string | null };
   identifiers: { type: string; value: string }[];
@@ -48,7 +48,9 @@ export default function SharedSummaryPage() {
       </main>
     );
   }
-  const s = q.data;
+  // Vaccination proof links carry only identity and vaccinations; other sections are absent, not empty.
+  const proof = q.data.scope === 'VACCINATIONS';
+  const s = { allergies: [], conditions: [], prescriptions: [], consultations: [], labResults: [], weights: [], records: [], documents: [], emergencyContacts: [], ...(q.data as Partial<VetSummary>) } as VetSummary;
   return (
     <main className="mx-auto max-w-4xl space-y-4 px-4 py-8 print:py-0">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -68,6 +70,10 @@ export default function SharedSummaryPage() {
       {s.isDemo && <p className="rounded-md bg-accent-soft p-2 text-sm">Demonstration record: fictional data.</p>}
       <p className="text-xs text-muted-foreground">Read-only summary from PetCare. “Clinic-verified” entries were recorded by a veterinary clinic on PetCare; “Owner-entered” entries were added by the owner and have not been verified.</p>
 
+      {proof && <h2 className="text-lg font-semibold" data-testid="vaccination-proof">Vaccination record</h2>}
+      {proof ? (
+        <Section title="Vaccinations" empty={!s.vaccinations.length}><ul className="divide-y">{s.vaccinations.map((v, i) => <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span><span className="font-medium">{v.vaccine}</span> <span className="text-xs text-muted-foreground">{fmtDate(v.administeredAt)}{v.clinic ? ` · ${v.clinic}` : ''}{v.nextDueAt ? ` · valid until / next due ${fmtDate(v.nextDueAt)}` : ''}</span></span>{origin(v)}</li>)}</ul></Section>
+      ) : (<>
       <Card className="border-danger/40" data-testid="shared-allergies">
         <CardHeader><CardTitle className="flex items-center gap-2 text-danger"><AlertTriangle className="h-4 w-4" aria-hidden />Allergies</CardTitle></CardHeader>
         <CardContent className="text-sm">{!s.allergies.length ? <p className="text-muted-foreground">No known allergies recorded.</p> : <ul className="space-y-1">{s.allergies.map((a, i) => <li key={i} className="flex flex-wrap items-center gap-2"><span className="font-medium">{a.allergen}</span>{a.severity && <span className="text-xs">({a.severity.toLowerCase()})</span>}{a.reaction && <span className="text-xs text-muted-foreground">{a.reaction}</span>}{origin(a)}</li>)}</ul>}</CardContent>
@@ -83,6 +89,7 @@ export default function SharedSummaryPage() {
         <Section title="Weight" empty={!s.weights.length}><ul className="space-y-0.5 text-xs">{s.weights.slice(0, 10).map((w, i) => <li key={i}>{fmtDate(w.date)}: <span className="font-medium">{w.weightKg} kg</span></li>)}</ul></Section>
         <Section title="Other records and documents" empty={!s.records.length && !s.documents.length}><ul className="space-y-1 text-xs">{s.records.slice(0, 15).map((r, i) => <li key={`r${i}`}>{fmtDate(r.date)} · <span className="font-medium">{r.title}</span>{r.clinic ? ` · ${r.clinic}` : ''}</li>)}{s.documents.slice(0, 15).map((d, i) => <li key={`d${i}`}>{fmtDate(d.uploadedAt)} · {d.title} <span className="text-muted-foreground">({d.category.replace(/_/g, ' ').toLowerCase()}; ask the owner for a copy)</span></li>)}</ul></Section>
       </div>
+      </>)}
       {s.emergencyContacts.length > 0 && <Section title="Emergency contacts" empty={false}><ul className="text-xs">{s.emergencyContacts.map((c, i) => <li key={i}>{c.name}{c.relationship ? ` (${c.relationship})` : ''}: {c.phone}</li>)}</ul></Section>}
       <footer className="pb-8 pt-2 text-center text-xs text-muted-foreground print:hidden">Shared securely with <Link href="/" className="hover:underline">PetCare</Link>. This link stops working when it expires or the owner revokes it.</footer>
     </main>

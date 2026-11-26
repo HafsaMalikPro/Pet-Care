@@ -25,7 +25,7 @@ export default function ClinicMessagesPage() {
   const current = sel ?? list.data?.data[0]?.id ?? null;
   const thread = useQuery({ queryKey: [...base, 'thread', current], queryFn: () => api.get<Thread>(`/clinic/conversations/${current}`, { clinic: true }), enabled: Boolean(current) });
   const inv = () => qc.invalidateQueries({ queryKey: base });
-  const send = useMutation({ mutationFn: (body: string) => api.post<Thread>(`/clinic/conversations/${current}/messages`, { body }, { clinic: true }), meta: { silent: true }, onSuccess: inv });
+  const send = useMutation({ mutationFn: (v: { body: string; clientMessageId: string }) => api.post<Thread>(`/clinic/conversations/${current}/messages`, v, { clinic: true }), meta: { silent: true }, onSuccess: inv });
   const setConvStatus = useMutation({ mutationFn: (s: 'OPEN' | 'CLOSED') => api.post(`/clinic/conversations/${current}/status`, { status: s }, { clinic: true }), onSuccess: inv });
   const t = thread.data;
   return (
@@ -37,7 +37,7 @@ export default function ClinicMessagesPage() {
           <div className="min-h-0">{t ? <>
             <div className="flex items-center justify-between gap-2 border-b px-3 py-2"><div><p className="font-medium">{t.subject}</p><p className="text-xs text-muted-foreground">{t.pet ? <Link className="text-primary hover:underline" href={`/clinic/patients/${t.pet.id}`}>{t.pet.name} ({t.pet.species.name})</Link> : 'General question'}</p></div>
               <Button size="sm" variant="outline" loading={setConvStatus.isPending} onClick={() => setConvStatus.mutate(t.status === 'OPEN' ? 'CLOSED' : 'OPEN')}>{t.status === 'OPEN' ? 'Close' : 'Reopen'}</Button></div>
-            <div className="h-[calc(100%-52px)]"><ThreadView thread={t} side="clinic" onSend={(b) => send.mutateAsync(b)} sending={send.isPending} error={send.error ? errorMessage(send.error) : null} canSend /></div>
+            <div className="h-[calc(100%-52px)]"><ThreadView thread={t} side="clinic" onSend={(body, clientMessageId) => send.mutateAsync({ body, clientMessageId })} canSend /></div>
           </> : <CardSkeleton />}</div>
         </Card>
       )}

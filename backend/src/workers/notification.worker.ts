@@ -36,17 +36,20 @@ export class DeliveryService {
     } else if (d.channel === 'SMS') {
       if (!this.sms.enabled || !n.user.profile?.phone) {
         await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: 'SKIPPED', lastError: 'SMS unavailable' } });
+        await this.fallbackToInApp(n.id);
         return;
       }
       providerRef = (await this.sms.send(n.user.profile.phone, `PetCare: ${n.title}. ${n.body}`.slice(0, 320))).providerRef;
     } else if (d.channel === 'PUSH') {
       if (!this.push.enabled || !n.user.pushSubscriptions.length) {
         await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: 'SKIPPED', lastError: 'Push unavailable' } });
+        await this.fallbackToInApp(n.id);
         return;
       }
       // Devices already reached in an earlier attempt are skipped on retry (PERF-10: no duplicate pushes).
       const sentKey = `push-sent:${d.id}`;
       const alreadySent = new Set(await this.redis.smembers(sentKey).catch(() => [] as string[]));
+      let reached = alreadySent.size;
       for (const s of n.user.pushSubscriptions) {
         if (alreadySent.has(s.id)) continue;
         // Rows stored before endpoint validation may point anywhere (SSRF): drop them instead of sending.
@@ -56,6 +59,7 @@ export class DeliveryService {
         }
         try {
           await this.push.send(s, { title: n.title, body: n.body, url: n.link ?? '/' });
+          reached++;
           await this.redis.multi().sadd(sentKey, s.id).expire(sentKey, 86_400).exec().catch(() => undefined);
         } catch (e) {
           const code = (e as { statusCode?: number }).statusCode;
@@ -63,12 +67,25 @@ export class DeliveryService {
           else throw e;
         }
       }
+      if (!reached) {
+        // Every device's subscription had expired: nothing was delivered, so say so and keep it in-app.
+        await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: 'SKIPPED', lastError: 'No reachable device' } });
+        await this.fallbackToInApp(n.id);
+        return;
+      }
     }
     await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: 'SENT', sentAt: new Date(), providerRef, lastError: null } });
   }
 
+  /** A channel could not deliver: make sure the notification is at least in the in-app list (never lost). */
+  private async fallbackToInApp(notificationId: string) {
+    await this.prisma.notification.updateMany({ where: { id: notificationId, inAppVisible: false }, data: { inAppVisible: true } });
+  }
+
   async fail(deliveryId: string, error: string) {
     await this.prisma.notificationDelivery.updateMany({ where: { id: deliveryId, status: { not: 'SENT' } }, data: { status: 'FAILED', lastError: error.slice(0, 1000) } });
+    const d = await this.prisma.notificationDelivery.findUnique({ where: { id: deliveryId }, select: { notificationId: true } });
+    if (d) await this.fallbackToInApp(d.notificationId);
     this.logger.error(`Delivery ${deliveryId} permanently failed: ${error}`);
   }
 }
