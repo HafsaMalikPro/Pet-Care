@@ -1,5 +1,17 @@
 # PetCare: API Status
 
+## Current status (26 November 2026)
+- **327 endpoints**, all executed by the backend test suite: every route goes through the authorization sweep, plus functional tests. The two Google OAuth routes are exercised through their refusal paths and a local redirect test only, because real Google credentials are unavailable.
+- **Contracts:** the Swagger contract test passes (unique DTO names, a summary on every operation). This pass did not add or remove endpoints.
+- **List endpoints:** offset pages of `GET /notifications` and `GET /admin/audit-logs` now also return `meta.nextCursor`, so clients can continue with constant-cost keyset paging. The notification offset order is `(createdAt, id)`, so the cursor continues exactly.
+- **Behaviour changes for clients:**
+  - concurrent bookings that lose a race now always get `409 SLOT_UNAVAILABLE` (previously sometimes 500);
+  - the assistant's `sources` are now ranked across the whole library.
+
+---
+_The rest of this document is the 25 November 2026 snapshot. Where it differs from the section above, the section above is current._
+
+
 _Inspection date: 2026-11-25. Source: every `@Get/@Post/@Put/@Patch/@Delete` handler in `backend/src`, read statically and cross-referenced against test and frontend sources; integration tests executed today._
 
 ## Summary

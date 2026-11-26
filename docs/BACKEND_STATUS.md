@@ -1,5 +1,34 @@
 # PetCare: Backend Status
 
+## Current status (26 November 2026)
+- **Builds and checks:** `tsc` 0 errors; ESLint 0 errors and **0 warnings**; `nest build` OK; 14 migrations apply to an empty database with no schema drift; `pnpm audit` clean.
+- **Tests:** 68/68 unit. Integration: 261/261 as the owner role and 260/261 as the `petcare_app` RLS role; the one failure exposed BUG-17. After that fix the affected suites pass as both roles. Details and the incomplete final re-run: `TESTING_STATUS.md` §0.
+- **Fixed in this pass:**
+  - booking deadlocks and pool starvation (BUG-08/09);
+  - audit snapshots (BUG-16);
+  - assistant retrieval ranking (BUG-17);
+  - production configuration checks (BUG-11);
+  - invoice index and pagination cursors;
+  - dead `pdf-generation` queue removed (11 queues now).
+- **Realtime scaling:** every API instance subscribes to the Redis channels and delivers to its own sockets, so several instances work without a Socket.IO adapter. Only the long-polling fallback needs sticky sessions at the proxy.
+- **Production start-up refuses:**
+  - development secrets;
+  - non-SMTP email or a missing `SMTP_URL`;
+  - non-S3 storage or a missing `S3_BUCKET`;
+  - insecure cookies;
+  - wildcard or non-https origins;
+  - non-https `APP_URL`/`API_URL`;
+  - a `COOKIE_DOMAIN` that does not cover the web origins and the API;
+  - a missing `MFA_ENCRYPTION_KEY`;
+  - a short `DATA_ENCRYPTION_KEY`;
+  - an unset `TRUST_PROXY`;
+  - a superuser or BYPASSRLS database role.
+- **Not deployed;** the procedure is in `DEPLOYMENT_GUIDE.md`.
+
+---
+_The rest of this document is the 25 November 2026 snapshot. Where it differs from the section above, the section above is current._
+
+
 _Inspection date: 2026-11-25. NestJS 11 API + separate BullMQ worker, Prisma 6.19 on PostgreSQL 15, Redis 7, Node 22. Evidence: the source code, plus tests and builds executed today (see [TESTING_STATUS.md](TESTING_STATUS.md))._
 
 ## 1. Headline

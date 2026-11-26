@@ -4,7 +4,7 @@
 > Redis and the API at the same time. They are **not** a production capacity figure, and **1,000-concurrent-user capacity has not
 > been demonstrated.** A real figure needs the staging environment described at the end.
 
-Date: 2026-11-25 · Tool: k6 v2.3.0 · Scripts: `loadtest/` (reproducible; see `loadtest/README.md`).
+Date: 2026-11-25, large-dataset section 2026-11-26 · Tool: k6 v2.3.0 · Scripts: `loadtest/` (reproducible; see `loadtest/README.md`).
 
 ## Environment
 | Item | Value |
@@ -72,6 +72,40 @@ exhaustion): **met up to 250 VUs; at the edge at 500 VUs** (p95 510 ms, p99 929 
   which supports the stateless design but does not measure how far it scales.
 - `GET /auth/me` is the most expensive frequent request (profile, memberships and households). It runs once per app load in the real
   front end, so this workload over-weights it.
+
+## Large datasets, dashboards, reports and pagination (2026-11-26)
+Script `loadtest/heavy.k6.js`, data from `loadtest/setup-heavy.js` (load database only). The data: 200,000 notifications for one owner, 200,000 audit-log rows, 5,000 stock items with batches, and 20,000 issued invoices for one clinic. 40 owner VUs plus one clinic, one admin and one paging VU, 60 s, against one API instance using the NOBYPASSRLS runtime role. Each staff account is paced under the real per-user rate limit (300/min, **not** raised); `rate_limited_429` = 0. All checks passed (2,944 requests, 0 errors).
+
+Latency in ms. The "before" column is the same run before the fixes below.
+
+| Endpoint | p50 | p95 | p99 | p95 before |
+|---|---|---|---|---|
+| Owner dashboard | 8 | 28 | 174 | 143 |
+| Clinic dashboard | 42 | 77 | 152 | 393 |
+| Clinic report, 1 year over 20k invoices | 42 | 104 | 117 | 195 |
+| Invoice list, page 1 | 25 | 50 | 54 | 338 |
+| Invoice list, page 700 | 48 | 78 | 114 | 461 |
+| Inventory, low stock (5k items) | 12 | 22 | 27 | 44 |
+| Inventory search | 18 | 46 | 48 | 74 |
+| Admin analytics | 10 | 35 | 94 | 203 |
+| Admin user search | 13 | 20 | 33 | 106 |
+| Audit log, first page (200k rows) | 31 | 47 | 88 | 261 |
+| Audit log, next page by cursor | 5 | 14 | 31 | n/a (no cursor offered) |
+| Audit log, offset page 2,000 | 22 | 31 | 61 | 111 |
+| Notifications, first page (200k rows) | 43 | 107 | 278 | 502 |
+| Notifications, next page by cursor | 4 | 13 | 16 | n/a (no cursor offered) |
+| Notifications, offset page 5,000 | 58 | 125 | 134 | 180 |
+| Unread count | 35 | 64 | 72 | 134 |
+
+Fixes between the runs:
+- A missing `invoices (clinicId, createdAt DESC)` index: every invoice page sorted all of the clinic's invoices. Migration `20261126090000_invoice_clinic_created_index`.
+- Offset pages of notifications and audit logs now also return `meta.nextCursor`. Clients can switch to constant-cost keyset paging after page 1; it was previously only available if a client already had a cursor. Notification offset pages are ordered by `(createdAt, id)`, so the cursor continues exactly (integration test `positive-paths`).
+- The API's slow-query log (`SLOW_QUERY_MS=200`) recorded 111 slow queries before the fixes and **0** after.
+
+Part of the "before" difference is noise, because the machine was shared. The invoice and slow-query changes are structural.
+
+### Owner read workload at 100, 250 and 500 VUs: not conclusive
+The 26 November reruns of `petcare.k6.js` had 0 errors and 0 cross-user leaks. But this laptop was swapping (about 4 GB of swap, load average 13), while also running the QA web app, API, worker and Chrome. The latency figures (p95 0.8–9 s) therefore measure the laptop, not PetCare, and are not reported as results. A rerun with the QA stack stopped was cancelled. The sign-in load script (`loadtest/auth.k6.js`, real argon2id parameters) is ready but has not been run. Capacity remains to be measured on staging (below).
 
 ## Next steps for a real capacity figure (staging)
 1. Separate hosts for the load generator, the API (2+ instances behind Nginx), PostgreSQL (managed, production-sized) and Redis.

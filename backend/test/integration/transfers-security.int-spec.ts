@@ -129,5 +129,16 @@ describe('Ownership transfer, password policy & grounded assistant', () => {
       const none = (await http().post('/api/v1/assistant/chat').set(auth(to)).send({ message: 'Hi there' }).expect(200)).body.data;
       expect(none.sources).toEqual([]);
     });
+
+    it('ranks the most relevant article first however many articles share a common word (regression)', async () => {
+      // Retrieval used to fetch any 25 loosely matching articles before scoring, so with a larger library the
+      // relevant one could be dropped. 30 decoys share "groom" and "coats"; only the target names the breed.
+      const tag = `zr${Math.random().toString(36).replace(/[^a-z]/g, '').slice(0, 8)}`;
+      await prisma.contentArticle.createMany({ data: Array.from({ length: 30 }, (_, i) => ({ type: 'LIBRARY' as const, slug: `${tag}-decoy-${i}`, title: `How to groom coats, part ${i}`, excerpt: 'Grooming coats at home.', body: 'Groom coats weekly.', status: 'PUBLISHED' as const, publishedAt: new Date(Date.now() + 60_000), authorId: to.id, source: 'Test source' })) });
+      await prisma.contentArticle.create({ data: { type: 'LIBRARY', slug: `${tag}-guide`, title: `Caring for ${tag} coats`, excerpt: `How to groom ${tag} coats.`, body: `Brush ${tag} coats weekly.`, status: 'PUBLISHED', publishedAt: new Date(Date.now() - 86_400_000), authorId: to.id, source: 'Breed guideline' } });
+      const r = (await http().post('/api/v1/assistant/chat').set(auth(to)).send({ message: `How should I groom ${tag} coats?` }).expect(200)).body.data;
+      expect(r.sources[0]).toMatchObject({ title: `Caring for ${tag} coats`, path: `/library/${tag}-guide` });
+      expect(r.sources.length).toBeLessThanOrEqual(3);
+    });
   });
 });

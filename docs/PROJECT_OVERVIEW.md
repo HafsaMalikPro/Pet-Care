@@ -1,6 +1,6 @@
 # PetCare: Project overview
 
-_As of 26 November 2026. Branch `hardening/phase-4-onward` (local only, not pushed, not deployed). Status labels are based on executed tests (backend integration, unit, and Google Chrome browser tests), not on the presence of code. Detailed evidence: `docs/FINAL_APPLICATION_TEST_REPORT.md` and the reports it links._
+_Written 26 November 2026; for the latest test results and fixes see `docs/PRODUCTION_READINESS_REPORT.md`. Branch `hardening/phase-4-onward` (local only, not pushed, not deployed). Status labels are based on executed tests (backend integration, unit, and Google Chrome browser tests), not on the presence of code. Detailed evidence: `docs/FINAL_APPLICATION_TEST_REPORT.md` and the reports it links._
 
 ## 1. What PetCare is
 PetCare is a web platform with three connected parts:
@@ -118,7 +118,7 @@ Home, features, how it works, for clinics, pet health, about, contact, privacy, 
 | Item | Status |
 |---|---|
 | Background worker: reminders, emails, document processing, exports, maintenance jobs | ✅ |
-| Realtime (WebSocket) on one server | ✅. Running several API servers needs the Socket.IO Redis adapter: ❌ |
+| Realtime (WebSocket) | ✅ Live events fan out through Redis to every API instance; only the long-polling fallback needs sticky sessions at the proxy |
 | Row-level security; runtime database role enforced at production start-up | ✅ |
 | Rate limiting, CSP, CSRF, input validation, upload checks, SSRF protection | ✅ |
 | Virus scanning (ClamAV) | 🟡 Protocol verified with a local stand-in; no real `clamd` available |
@@ -143,23 +143,15 @@ Home, features, how it works, for clinics, pet health, about, contact, privacy, 
 3. **Framework start-up warning removed** (logger route syntax), with a regression test.
 4. **Integrations checked over their real protocols:** live browser push through Google’s push service (QA keys); SMTP email, ClamAV scanning and the Google authorization request against local stand-ins.
 
-## 7. In progress (stopped part-way, at your request)
-**Production-readiness phase: performance testing.**
-- **Done:** large datasets (20k invoices, 200k notifications, 200k audit-log rows, 5k stock items). Two performance fixes, tested but **not yet committed**:
-  - a new database index for the clinic invoice list (migration `20261126090000_invoice_clinic_created_index`);
-  - “next page” cursors on notification and audit-log lists.
-  - Effect: heavy dashboard, report and paging requests went from p95 up to ~500 ms to under ~125 ms, with no slow queries.
-- **Read workload at 100/250/500 users:** results were distorted by this laptop running out of memory (load average 13, about 4 GB of swap). A clean re-run was in progress when stopped.
-- **Prepared but not run:** a sign-in load test (`loadtest/auth.k6.js`), Redis and background-job throughput tests.
-- **One load-test API instance is still running on port 4100.** The QA web/API stack was stopped to free memory.
+## 7. Since this overview was written
+The production-readiness pass that followed is recorded in `docs/PRODUCTION_READINESS_REPORT.md`:
+- the booking race fix and the audit-trail fix;
+- delete confirmations;
+- production configuration checks and deployment configuration;
+- performance indexes and cursors;
+- SEO.
 
-## 8. Still pending
-| Priority | Item |
-|---|---|
-| Next | Commit the performance fixes; finish the load, auth, Redis and job tests on a quieter machine or on staging; final security re-check; write the six production-readiness documents (readiness report, performance report, final security audit, external integrations status, remaining issues, deployment checklist) |
-| Before production | Staging environment (server, database with backups and point-in-time recovery, Redis, web hosting, DNS/TLS); real credentials and live checks for Cloudflare R2, email provider, Google sign-in, Anthropic, ClamAV and optionally Twilio; production VAPID keys; monitoring and alerting; a backup-restore drill; a git remote and a CI run; capacity testing on staging |
-| Product gaps | Deworming / parasite-prevention tracking; real content (blog, medication and food catalogs); message attachments; teleconsultation beyond a link; multi-server realtime (Redis adapter); native mobile app (out of scope for now) |
-| Low | 12 cosmetic frontend lint warnings; payments remain out of scope |
+The prioritized list of what remains is `docs/REMAINING_WORK.md`.
 
-## 9. Overall assessment
+## 8. Overall assessment
 PetCare is **feature-complete for its core owner, clinic and admin workflows**, and verified end to end on realistic data with strong security controls. It is **not yet production-ready**. What remains is mainly infrastructure (staging, monitoring, backups), real credentials for external services, a final capacity test, and a few product gaps (deworming, content).

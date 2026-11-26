@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import Redis from 'ioredis';
 import type { AuthUser } from '../../common/authz/auth-user';
 import { AppError, Errors } from '../../common/errors';
@@ -70,12 +71,28 @@ export class AssistantService {
     const STOP = new Set(['what', 'when', 'where', 'which', 'with', 'about', 'should', 'could', 'would', 'there', 'their', 'have', 'does', 'this', 'that', 'from', 'into', 'your', 'mine', 'they', 'them', 'pet', 'pets', 'please', 'help', 'tell', 'explain', 'much', 'many', 'often', 'need', 'like']);
     const words = [...new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? [])].filter((w) => !STOP.has(w)).slice(0, 8);
     if (!words.length) return [];
-    const rows = await this.prisma.contentArticle.findMany({
-      where: { type: 'LIBRARY', status: 'PUBLISHED', source: { not: null }, OR: words.flatMap((w) => [{ title: { contains: w, mode: 'insensitive' as const } }, { excerpt: { contains: w, mode: 'insensitive' as const } }, { body: { contains: w, mode: 'insensitive' as const } }]) },
-      take: 25, select: { slug: true, title: true, excerpt: true, body: true, source: true },
-    });
-    const score = (r: (typeof rows)[number]) => words.reduce((n, w) => n + (r.title.toLowerCase().includes(w) ? 3 : 0) + (r.excerpt.toLowerCase().includes(w) ? 2 : 0) + (r.body.toLowerCase().includes(w) ? 1 : 0), 0);
-    return rows.map((r) => ({ r, s: score(r) })).filter((x) => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, 3).map(({ r }) => r);
+    // Ranked in the database over the whole published library, so the best articles win however many share a
+    // common word. Each word counts 3 in the title, 2 in the excerpt, 1 in the body, weighted by its rarity in the
+    // library (idf): a breed or condition name outweighs words like "groom" that most articles contain. The
+    // minimum-relevance rule is unchanged (an unweighted score of at least 2). Words are [a-z]{4,} only, so they
+    // carry no LIKE wildcards.
+    const like = (w: string) => `%${w}%`;
+    const published = Prisma.sql`type = 'LIBRARY' AND status = 'PUBLISHED' AND source IS NOT NULL`;
+    const [stats] = await this.prisma.$queryRaw<{ n: number; df: number[] }[]>`
+      SELECT count(*)::int AS n,
+             ARRAY[${Prisma.join(words.map((w) => Prisma.sql`(count(*) FILTER (WHERE title ILIKE ${like(w)} OR excerpt ILIKE ${like(w)} OR body ILIKE ${like(w)}))::int`))}] AS df
+      FROM content_articles WHERE ${published}`;
+    if (!stats?.n) return [];
+    const terms = words.map((w) => Prisma.sql`(3 * (title ILIKE ${like(w)})::int + 2 * (excerpt ILIKE ${like(w)})::int + (body ILIKE ${like(w)})::int)`);
+    const idf = words.map((_, k) => (stats.df[k] ? Math.log(1 + stats.n / stats.df[k]) : 0));
+    const rows = await this.prisma.$queryRaw<{ slug: string; title: string; excerpt: string; body: string; source: string | null; raw: number }[]>`
+      SELECT slug, title, excerpt, body, source, (${Prisma.join(terms, ' + ')})::int AS raw,
+             (${Prisma.join(terms.map((t, k) => Prisma.sql`${idf[k]}::float8 * ${t}`), ' + ')}) AS relevance
+      FROM content_articles
+      WHERE ${published}
+      ORDER BY relevance DESC, "publishedAt" DESC NULLS LAST, slug
+      LIMIT 3`;
+    return rows.filter((r) => r.raw >= 2).map(({ slug, title, excerpt, body, source }) => ({ slug, title, excerpt, body, source }));
   }
 
   async chat(user: AuthUser, dto: ChatInput) {

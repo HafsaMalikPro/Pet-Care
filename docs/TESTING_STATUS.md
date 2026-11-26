@@ -1,5 +1,32 @@
 # PetCare: Testing & Quality Status
 
+## 0. Current results (26 November 2026, production-readiness pass)
+| Check | Result |
+|---|---|
+| Backend type check / lint / build | 0 errors, 0 warnings / ✅ |
+| Backend unit (Jest) | **68 / 68** |
+| Backend integration, owner role (full suite, 30 suites) | **261 / 261**, on the code with every fix except BUG-17 |
+| Backend integration, `petcare_app` NOBYPASSRLS role (full suite) | **260 / 261** on the same code. The one failure was the assistant-grounding test, which exposed BUG-17 |
+| After the BUG-17 fix | The affected suites (`transfers-security`, `assistant`; 13 tests, including the new ranking regression test) pass **13 / 13 as both roles**. The regression test fails without the fix |
+| Full re-run after the BUG-17 fix | **Not completed.** The Mac repeatedly entered sleep during the run (`pmset` log: "Entering Sleep state", 01:57–02:27). Jest timers jumped (suite times of 900–2,100 s), and 36 tests in 5 suites failed with 30 s hook timeouts and closed Redis connections. `caffeinate -i` cannot prevent it: the lid was closed and the Mac was on battery (`AppleClamshellState = Yes`). This is not a code result. Re-run with the machine awake: `pnpm --filter backend test:int` (and with `TEST_RUNTIME_DATABASE_URL` for the RLS role) |
+| Migrations on an empty database | 14 applied; no drift against `schema.prisma` |
+| Frontend type check / lint / build | 0 errors, 0 warnings / ✅ (80 pages) |
+| Vercel-style clean build (`VERCEL=1`, clean clone) | ✅ |
+| Frontend Vitest | **113 / 113** (3 of 4 runs; one run had a single 5 s timeout while another project's browser tests held the load average at 44) |
+| Chrome E2E (production web build, real API, RLS role, freshly seeded QA data) | **39 passed, 0 failed, 1 skipped** (opt-in live push; it passed earlier in this phase) |
+| `pnpm audit` (all packages) | No known vulnerabilities |
+| Docker images / compose | Not run (Docker daemon not running) |
+| Load (large datasets, 40 VUs) | All checks pass, p95 ≤ 125 ms on every endpoint, 0 slow queries (`LOAD_TEST_RESULTS.md`) |
+
+Regression tests added in this pass:
+- **Backend:** `deadlock-retry.spec.ts`, `audit-json.spec.ts`, six production-configuration cases in `hardening.spec.ts`, a 12-way booking contention test, the clinic profile audit test, the cursor continuation test and the assistant ranking test.
+- **Frontend:** `confirm.test.tsx`, `robots.test.ts` and a stronger `clinic-sharing.test.tsx`.
+- **Chrome:** confirmation steps in the vaccination and weight workflows.
+
+---
+_Sections 1 onward are the 25 November 2026 snapshot; section 0 above is current._
+
+
 _Inspection date: 2026-11-25. All commands below were run **read-only with respect to application code** on the uncommitted working tree. Database note: the backend integration tests write throw-away records to the dedicated `petcare_test` database (and Redis DB 1). They did **not** run migrations: `prisma migrate status` confirmed that all 13 migrations were already applied, so `global-setup.ts` skipped `migrate deploy` and the seed. No development, load, E2E or production data was changed._
 
 ## 1. Results executed during this inspection (2026-11-25, 17:39–17:46 PKT, this machine)

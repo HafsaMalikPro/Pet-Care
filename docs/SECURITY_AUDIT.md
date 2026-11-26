@@ -1,5 +1,27 @@
 # Security audit
 
+## Current status (26 November 2026, production-readiness pass)
+**No known critical, high or medium vulnerabilities are open.** This pass covered:
+| Area | Result |
+|---|---|
+| Dependencies | `pnpm audit` over all packages: no known vulnerabilities |
+| Broken access control / IDOR / tenant isolation | Authorization sweep on every route (no auth, wrong role, other user, other tenant) and the resource-isolation suite pass. The full integration suite also passes as the restricted `petcare_app` role with row-level security enforced. Chrome: another owner's pet by direct URL is refused; staff cannot reach the admin console; owners cannot reach the clinic workspace |
+| CSRF, cookies, CORS | Chrome: cookie-authenticated writes without the CSRF header are refused. **New:** production start-up refuses a `COOKIE_DOMAIN` that does not cover the web origins and the API host. Without it, the CSRF token and session indicator would be unreadable to the web app (BUG-11). Origins must be explicit https; secure cookies are mandatory |
+| Sessions and WebSockets | Single-use 60 s socket tickets; handshake origin allowlist; cookie auth for sockets off in production; sockets re-checked every 60 s (revoked sessions, suspended users and ended clinic memberships are dropped); per-user socket cap |
+| Injection and XSS | Validation pipe with whitelist and `forbidNonWhitelisted` on every DTO; Prisma parameterized queries. The two new raw queries (assistant ranking, advisory locks) bind every value as a parameter. Chrome: stored XSS payloads render as text. Nonce-based script CSP verified on the production build |
+| File uploads | Server-side type rejection (Chrome); quarantine keys, checksum and signature checks; ClamAV protocol verified against a local stand-in (no real `clamd`) |
+| Sensitive data in logs | Authorization header, cookies, request bodies, tokens and passwords are redacted; signed file paths and one-time codes are stripped from logged URLs; slow-query logs carry SQL shape only |
+| Audit trail integrity | **Fixed:** dates in audit snapshots were stored as `{}` and entries containing decimals were dropped (BUG-16) |
+| Availability | **Fixed:** concurrent bookings could exhaust the connection pool and fail with 500s (BUG-08, BUG-09) |
+| Information disclosure | Swagger is off in production unless explicitly enabled (with a warning); 500 responses are generic with a request ID |
+| Rate limiting | Per-user 300/min, sensitive routes 20/min, sign-in 10/min, per-IP ceiling. Load tests stay under the real per-user limits |
+
+**Not done:** an external penetration test; owner-side RLS in the database (owner isolation is application-enforced and swept); `'unsafe-inline'` remains for styles only (scripts are nonce-based).
+
+---
+_The rest of this document is the 25 November 2026 snapshot. Where it differs from the section above, the section above is current._
+
+
 _Audit: 2026-11-25 (Phase 1). Remediation and verification: 2026-11-25 (Phases 2–3). Scope: NestJS API, worker, Next.js web app,
 Prisma schema, Redis/BullMQ, storage, WebSockets. Complements `docs/SECURITY.md` (controls in place)._
 

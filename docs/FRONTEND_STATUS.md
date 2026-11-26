@@ -1,5 +1,21 @@
 # PetCare: Frontend Status
 
+## Current status (26 November 2026)
+- **Builds and checks:** type check 0 errors; ESLint 0 errors and **0 warnings**; production build OK (80 pages). A Vercel-style build from a clean clone (`VERCEL=1`) also succeeds (`frontend/vercel.json`).
+- **Tests:** Vitest 113/113. Chrome E2E against the production build and real API: 39 passed, 1 opt-in skipped (`TESTING_STATUS.md` §0).
+- **Fixed in this pass:**
+  - confirmation dialogs on nine destructive actions (BUG-10);
+  - `robots.txt`, sitemap, and titles for the clinic and vet directories and profiles (BUG-14);
+  - client-side navigation in clinic flows (BUG-15);
+  - `useWatch` in forms;
+  - build settings for Vercel and Docker (BUG-12/13).
+- **States:** every data page has loading and error states (`QueryBoundary`/`ErrorState`); mutations surface errors through the global mutation handler.
+- **Deployment:** not deployed (no Vercel deployment by the owner's decision). Required environment variables: `DEPLOYMENT_GUIDE.md` §5. The web app holds no secrets.
+
+---
+_The rest of this document is the 25 November 2026 snapshot. Where it differs from the section above, the section above is current._
+
+
 _Inspection date: 2026-11-25. Next.js 16.4.6 (App Router, `proxy.ts`), React 19.2, TanStack Query 5, react-hook-form + zod 4, Tailwind 4, Radix UI, FullCalendar, Recharts, socket.io-client. Evidence: source inspection, plus type check, lint, 87 Vitest tests and a production build executed today. Playwright was **not** run today (previous run: 9/9)._
 
 ## 1. Headline
