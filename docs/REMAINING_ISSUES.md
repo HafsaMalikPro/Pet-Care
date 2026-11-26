@@ -12,11 +12,11 @@ _26 November 2026. Complements `REMAINING_WORK.md` (infrastructure and launch bl
 ## Known limitations (no decision needed)
 | # | Item | Notes |
 |---|---|---|
-| L1 | Lab comparison is a table with trend arrows; no chart; no Chrome test | Each seeded QA pet has one lab result; covered by unit tests |
-| L2 | Uploads restart the file's bytes after a dropped connection (no byte-range resume for small files) | Files are at most 25 MB; multipart is used for large files |
-| L3 | The "no reachable device" push path was verified by review and the push-unavailable test, not against a live push service in this round | Live push itself was verified earlier this phase |
+| L1 | ~~Lab comparison has no chart and no Chrome test~~ **Resolved 26 Nov**: trend chart with a shaded reference range per test; Chrome test adds two visits and checks the table, highlighting, trend and chart | — |
+| L2 | Small uploads (16 MB or less, and all local-storage uploads) restart that file's bytes after a dropped connection | **Updated 26 Nov:** files over 16 MB on S3/R2 now upload in parts, and Retry re-sends only the missing parts (until then, the web client did not support multipart at all; see BUG-23). The server side of multipart is covered by the live R2 test, which needs credentials |
+| L3 | ~~"No reachable device" push path not verified live~~ **Resolved 26 Nov**: `test/live/push.live-spec.ts` against Google FCM with QA VAPID keys; the push service refused the dead subscription, PetCare deleted it, recorded SKIPPED "No reachable device" and kept the notification in-app | — |
 | L4 | No first-hand evidence was found for duplicate notifications, lost messages or crashes in the three competitors | These were handled as risks; see `COMPETITOR_COMPLAINTS.md` |
-| L5 | Capterra, G2 and Google Play reviews could not be read automatically | Read them in a browser to extend the evidence |
+| L5 | Capterra and G2 cannot be read automatically (403). **Google Play is now read** by rendering in Chrome (16 verified reviews, G-01 to G-16); PetDesk's owner app is not in the US Play Store | Read Capterra and G2 in a browser to extend the evidence |
 | L6 | 1,000-user latency on this laptop: p95 3.9 s (correct, but slow under contention) | Needs staging hardware for a capacity figure (`REMAINING_WORK.md` H2) |
 | L7 | Chrome realtime test needs `E2E_API_URL` when the socket connects directly | Test-environment configuration, documented |
 

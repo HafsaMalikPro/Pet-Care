@@ -11,7 +11,7 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 ## Summary
 | Routes | Public | In an object-level sweep | With a functional test |
 |---|---|---|---|
-| 336 | 36 | 181 | 336 (100%) |
+| 337 | 37 | 181 | 337 (100%) |
 
 ## Routes
 | Method | Path | Access | Denied (sweeps) | Object-level (BOLA) | Functional test |
@@ -340,6 +340,7 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | POST | `/reviews/:id/report` | signed-in user | 401 | excluded: By design: published reviews are public and any signed-in user may report one (operations.int-spec). | ✅ |
 | POST | `/share-links/:linkId/revoke` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | GET | `/shared/:token` | public | — | — | ✅ |
+| GET | `/shared/:token/documents/:documentId` | public | — | — | ✅ |
 | GET | `/species` | public | — | — | ✅ |
 | GET | `/species/:code/breeds` | public | — | — | ✅ |
 | GET | `/subscriptions/me` | signed-in user | 401 | — | ✅ |

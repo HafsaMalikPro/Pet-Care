@@ -19,7 +19,8 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { petKeys, usePetScope } from '@/features/pets/hooks';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
-import { buildLabComparison } from '@/lib/lab-compare';
+import { buildLabComparison, chartableRows, seriesFor } from '@/lib/lab-compare';
+import { LabTrend } from '@/components/charts/line-chart';
 import { fmtDate } from '@/lib/format';
 import type { LabResult } from '@/types/ops';
 
@@ -63,7 +64,10 @@ function AddExternal({ petId, onClose }: { petId: string; onClose: () => void })
 
 function LabComparison({ results }: { results: LabResult[] }) {
   const c = buildLabComparison(results);
+  const charts = chartableRows(c);
+  const [picked, setPicked] = useState<string | null>(null);
   if (c.dates.length < 2 || !c.rows.length) return null;
+  const row = charts.find((r) => r.analyte === picked) ?? charts[0];
   const arrow = { UP: '↑', DOWN: '↓', SAME: '→' } as const;
   return (
     <Card data-testid="lab-comparison">
@@ -79,6 +83,12 @@ function LabComparison({ results }: { results: LabResult[] }) {
             </tr>
           ))}</tbody>
         </table>
+        {row && (
+          <div className="mt-4 space-y-2">
+            <label className="flex items-center gap-2 text-sm">Chart <select className="rounded-md border bg-surface px-2 py-1 text-sm" aria-label="Test to chart" value={row.analyte} onChange={(e) => setPicked(e.target.value)}>{charts.map((r) => <option key={r.analyte} value={r.analyte}>{r.analyte}</option>)}</select></label>
+            <LabTrend data={seriesFor(c, row, (d) => fmtDate(d, 'd MMM yy'))} unit={row.unit} low={row.referenceLow} high={row.referenceHigh} label={row.analyte} />
+          </div>
+        )}
       </CardContent>
     </Card>
   );

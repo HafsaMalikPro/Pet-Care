@@ -26,6 +26,7 @@ class ShareLinkDto {
   @ApiPropertyOptional({ description: 'Who it is for, shown in your list (e.g. "Dr Smith, Riverside Vets")' }) @IsOptional() @IsString() @MaxLength(120) label?: string;
   @ApiPropertyOptional({ minimum: 1, maximum: 30, default: 7 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(30) expiresInDays?: number;
   @ApiPropertyOptional({ description: 'Also show your name, email, phone and emergency contacts', default: false }) @IsOptional() @IsBoolean() includeOwnerContact?: boolean;
+  @ApiPropertyOptional({ description: 'Medical summary only: let the vet open the pet’s documents and images through short-lived links', default: false }) @IsOptional() @IsBoolean() includeDocuments?: boolean;
   @ApiPropertyOptional({ enum: ['SUMMARY', 'VACCINATIONS'], default: 'SUMMARY', description: 'SUMMARY: medical summary for a vet; VACCINATIONS: vaccination proof only (boarding, groomers, daycare)' }) @IsOptional() @IsIn(['SUMMARY', 'VACCINATIONS']) scope?: 'SUMMARY' | 'VACCINATIONS';
 }
 
@@ -41,6 +42,8 @@ class ShareLinksController {
   revoke(@CurrentUser() u: AuthUser, @Param('linkId', UUID) id: string, @ReqMeta() m: RequestMeta) { return this.svc.revoke(u, id, m); }
   @Public() @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Get('shared/:token') @ApiOperation({ summary: 'Public: the medical summary behind a share link (404 when unknown, expired or revoked)' })
   view(@Param('token') token: string, @Headers('user-agent') ua?: string) { return this.svc.view(token, ua); }
+  @Public() @Throttle({ default: { limit: 30, ttl: 60_000 } }) @Get('shared/:token/documents/:documentId') @ApiOperation({ summary: 'Public: a short-lived signed URL for one document of a share link that allows documents (404 otherwise)' })
+  document(@Param('token') token: string, @Param('documentId', UUID) id: string, @Headers('user-agent') ua?: string) { return this.svc.documentUrl(token, id, ua); }
 }
 
 @Module({ controllers: [ExportsController, ShareLinksController], providers: [ExportsService, ShareLinksService], exports: [ExportsService] })

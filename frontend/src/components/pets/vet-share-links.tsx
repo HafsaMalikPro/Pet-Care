@@ -15,7 +15,7 @@ import { petKeys } from '@/features/pets/hooks';
 import { api } from '@/lib/api';
 import { fmtDate, fmtDateTime } from '@/lib/format';
 
-interface ShareLink { id: string; label: string | null; scope?: 'SUMMARY' | 'VACCINATIONS'; status: 'ACTIVE' | 'EXPIRED' | 'REVOKED'; expiresAt: string; createdAt: string; includeOwnerContact: boolean; accessCount: number; lastAccessedAt: string | null; accesses: { accessedAt: string; userAgent: string | null }[] }
+interface ShareLink { id: string; label: string | null; scope?: 'SUMMARY' | 'VACCINATIONS'; includeDocuments?: boolean; status: 'ACTIVE' | 'EXPIRED' | 'REVOKED'; expiresAt: string; createdAt: string; includeOwnerContact: boolean; accessCount: number; lastAccessedAt: string | null; accesses: { accessedAt: string; userAgent: string | null }[] }
 const TONE = { ACTIVE: 'success', EXPIRED: 'neutral', REVOKED: 'danger' } as const;
 
 /**
@@ -30,10 +30,11 @@ export function VetShareLinks({ petId }: { petId: string }) {
   const [days, setDays] = useState('7');
   const [contact, setContact] = useState(false);
   const [scope, setScope] = useState<'SUMMARY' | 'VACCINATIONS'>('SUMMARY');
+  const [docs, setDocs] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
   const { ask, dialog } = useConfirm();
   const create = useMutation({
-    mutationFn: () => api.post<{ path: string }>(`/pets/${petId}/share-links`, { label: label || undefined, expiresInDays: Number(days), includeOwnerContact: contact, scope }),
+    mutationFn: () => api.post<{ path: string }>(`/pets/${petId}/share-links`, { label: label || undefined, expiresInDays: Number(days), includeOwnerContact: contact, scope, includeDocuments: scope === 'SUMMARY' && docs }),
     onSuccess: (r) => { setFresh(`${window.location.origin}${r.path}`); setLabel(''); qc.invalidateQueries({ queryKey: key }); },
   });
   const revoke = useMutation({ mutationFn: (id: string) => api.post(`/share-links/${id}/revoke`), onSuccess: () => { qc.invalidateQueries({ queryKey: key }); toast.success('Link revoked'); } });
@@ -48,6 +49,7 @@ export function VetShareLinks({ petId }: { petId: string }) {
           <Field label="Who is it for? (optional)" htmlFor="share-label"><Input id="share-label" value={label} maxLength={120} placeholder="e.g. Dr Smith, Riverside Vets" onChange={(e) => setLabel(e.target.value)} /></Field>
           <Field label="Expires after" htmlFor="share-days"><Select id="share-days" value={days} onChange={(e) => setDays(e.target.value)}>{[['1', '1 day'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
           <Field label="What to share" htmlFor="share-scope" className="sm:col-span-2"><Select id="share-scope" value={scope} onChange={(e) => setScope(e.target.value as 'SUMMARY' | 'VACCINATIONS')}><option value="SUMMARY">Medical summary (for a vet)</option><option value="VACCINATIONS">Vaccination proof only (boarding, groomer, daycare)</option></Select></Field>
+          {scope === 'SUMMARY' && <label className="flex items-center gap-2 text-sm sm:col-span-2"><Checkbox checked={docs} onCheckedChange={(c) => setDocs(c === true)} aria-label="Include documents and images" /> Include documents and images (X-rays, lab reports, certificates). Each opening is logged.</label>}
           <label className="flex items-center gap-2 text-sm sm:col-span-2"><Checkbox checked={contact} onCheckedChange={(c) => setContact(c === true)} /> Include my name, email, phone and emergency contacts</label>
           <div className="sm:col-span-2"><Button type="submit" loading={create.isPending}>Create link</Button></div>
         </form>
@@ -63,7 +65,7 @@ export function VetShareLinks({ petId }: { petId: string }) {
               {q.data.map((l) => (
                 <li key={l.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
                   <div className="min-w-0">
-                    <p className="font-medium">{l.label ?? 'Unnamed link'} {l.scope === 'VACCINATIONS' && <Badge tone="info">Vaccinations only</Badge>} <Badge tone={TONE[l.status]}>{l.status === 'ACTIVE' ? 'Active' : l.status === 'EXPIRED' ? 'Expired' : 'Revoked'}</Badge></p>
+                    <p className="font-medium">{l.label ?? 'Unnamed link'} {l.scope === 'VACCINATIONS' && <Badge tone="info">Vaccinations only</Badge>}{l.includeDocuments && <Badge tone="info">With documents</Badge>} <Badge tone={TONE[l.status]}>{l.status === 'ACTIVE' ? 'Active' : l.status === 'EXPIRED' ? 'Expired' : 'Revoked'}</Badge></p>
                     <p className="text-xs text-muted-foreground">Created {fmtDate(l.createdAt)} · {l.status === 'ACTIVE' ? `expires ${fmtDate(l.expiresAt)}` : `ended`} · {l.includeOwnerContact ? 'with contact details' : 'no contact details'}</p>
                     <p className="text-xs text-muted-foreground">{l.accessCount ? `Opened ${l.accessCount} time${l.accessCount > 1 ? 's' : ''}, last ${fmtDateTime(l.lastAccessedAt)}` : 'Not opened yet'}</p>
                   </div>

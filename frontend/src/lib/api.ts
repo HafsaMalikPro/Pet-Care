@@ -203,6 +203,25 @@ export async function uploadToSignedUrl(upload: { method: 'PUT'; url: string; he
   });
 }
 
+/**
+ * Uploads one part of a multipart upload to its presigned URL and returns the part's ETag (the storage bucket's
+ * CORS rule must expose the ETag header; see docs/INFRASTRUCTURE.md → Cloudflare R2).
+ */
+export async function uploadPart(url: string, part: Blob, onProgress?: (loaded: number) => void): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.upload.onprogress = (ev) => onProgress?.(ev.loaded);
+    xhr.onload = () => {
+      const etag = xhr.getResponseHeader('ETag');
+      if (xhr.status >= 200 && xhr.status < 300 && etag) resolve(etag);
+      else reject(new Error(xhr.status >= 200 && xhr.status < 300 ? 'Upload failed: the storage service did not return a part checksum (ETag)' : `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed. Check your connection.'));
+    xhr.send(part);
+  });
+}
+
 /** SHA-256 of a file (hex), computed in the browser for upload integrity verification. */
 export async function sha256Hex(file: Blob): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());

@@ -1,5 +1,5 @@
 'use client';
-import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 const axis = { fontSize: 11, fill: '#615d75' };
 
@@ -35,6 +35,25 @@ export function DailyBars({ data, goal, unit }: { data: { x: string; y: number }
           {goal ? <ReferenceLine y={goal} stroke="#e8684a" strokeDasharray="4 4" /> : null}
           <Bar dataKey="y" fill="#6941c6" radius={[4, 4, 0, 0]} />
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** One lab test across visits, with its reference range shaded (real results only). */
+export function LabTrend({ data, unit, low, high, label }: { data: { x: string; y: number }[]; unit: string | null; low: number | null; high: number | null; label: string }) {
+  const u = unit ? ` ${unit}` : '';
+  return (
+    <div className="h-56 w-full" role="img" aria-label={`${label} across visits`} data-testid="lab-trend">
+      <ResponsiveContainer>
+        <LineChart data={data} margin={{ top: 12, right: 12, bottom: 0, left: -4 }}>
+          <CartesianGrid stroke="#ebe8f4" strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="x" tick={axis} tickLine={false} axisLine={false} minTickGap={24} />
+          <YAxis tick={axis} tickLine={false} axisLine={false} domain={['auto', 'auto']} width={64} unit={u} />
+          <Tooltip formatter={(v) => [`${v}${u}`, label]} contentStyle={{ borderRadius: 12, border: '1px solid #ebe8f4', fontSize: 12 }} />
+          {(low != null || high != null) && <ReferenceArea y1={low ?? undefined} y2={high ?? undefined} ifOverflow="extendDomain" fill="#12b76a" fillOpacity={0.08} stroke="none" label={{ value: 'Reference range', fontSize: 10, fill: '#027a48', position: 'insideTopLeft' }} />}
+          <Line type="monotone" dataKey="y" stroke="#6941c6" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} isAnimationActive={false} />
+        </LineChart>
       </ResponsiveContainer>
     </div>
   );

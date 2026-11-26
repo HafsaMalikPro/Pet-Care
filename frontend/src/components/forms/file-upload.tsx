@@ -4,7 +4,7 @@ import { CheckCircle2, FileUp, Loader2, XCircle } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { api, errorMessage, sha256Hex, uploadToSignedUrl } from '@/lib/api';
+import { api, errorMessage, sha256Hex, uploadPart, uploadToSignedUrl } from '@/lib/api';
 import { bytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -12,7 +12,13 @@ const ACCEPT = 'application/pdf,image/png,image/jpeg,image/webp,image/gif,image/
 const MAX = 25 * 1024 * 1024;
 
 type Phase = 'idle' | 'hashing' | 'uploading' | 'verifying' | 'done' | 'error';
-interface InitResponse { document: { id: string }; version: number; upload: { method: 'PUT'; url: string; headers: Record<string, string> } }
+interface InitResponse {
+  document: { id: string }; version: number;
+  /** Single signed PUT (local storage, or files up to 16 MB). */
+  upload?: { method: 'PUT'; url: string; headers: Record<string, string> };
+  /** Large files on S3/R2: one presigned URL per part. */
+  multipart?: { uploadId: string; partUrls: string[]; partSize: number };
+}
 interface StatusResponse { uploadStatus: string; rejectReason: string | null }
 
 /**
@@ -38,11 +44,13 @@ export function DocumentUpload({ initPath, completePath, meta, onUploaded, inval
   // An upload in progress survives a failure, so Retry resumes from the failed step instead of starting over
   // (which would create a second document). The signed URL is reused while valid; "complete" is idempotent.
   const pendingInit = useRef<{ file: File; init: InitResponse; step: 'upload' | 'complete' } | null>(null);
+  // Parts already stored, so a resumed multipart upload sends only what is missing.
+  const doneParts = useRef<Map<number, string>>(new Map());
 
-  async function transfer(f: File, init: InitResponse) {
-    // Network drops are retried automatically (same signed URL, short back-off); server refusals are not.
+  // Network drops are retried automatically (same signed URL, short back-off); server refusals are not.
+  async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
-      try { await uploadToSignedUrl(init.upload, f, setProgress); return; } catch (e) {
+      try { return await fn(); } catch (e) {
         const network = e instanceof Error && /connection/i.test(e.message);
         if (!network || attempt >= 3) throw e;
         await new Promise((r) => setTimeout(r, 800 * attempt));
@@ -50,10 +58,26 @@ export function DocumentUpload({ initPath, completePath, meta, onUploaded, inval
     }
   }
 
+  async function transfer(f: File, init: InitResponse) {
+    if (init.multipart) {
+      const { partUrls, partSize } = init.multipart;
+      for (let i = 0; i < partUrls.length; i++) {
+        if (doneParts.current.has(i + 1)) continue;
+        const part = f.slice(i * partSize, Math.min(f.size, (i + 1) * partSize));
+        const etag = await withRetry(() => uploadPart(partUrls[i], part, (loaded) => setProgress(Math.round(((i * partSize + loaded) / f.size) * 100))));
+        doneParts.current.set(i + 1, etag);
+      }
+      setProgress(100);
+      return;
+    }
+    await withRetry(() => uploadToSignedUrl(init.upload!, f, setProgress));
+  }
+
   async function finish(f: File, init: InitResponse) {
     pendingInit.current = { file: f, init, step: 'complete' };
     setPhase('verifying');
-    const done = await api.post<StatusResponse>(completePath ? completePath(init.document.id, init.version) : `/documents/${init.document.id}/versions/${init.version}/complete`, {}, { clinic: clinicMode });
+    const body = init.multipart ? { uploadId: init.multipart.uploadId, parts: [...doneParts.current.entries()].sort((a, b) => a[0] - b[0]).map(([partNumber, etag]) => ({ partNumber, etag })) } : {};
+    const done = await api.post<StatusResponse>(completePath ? completePath(init.document.id, init.version) : `/documents/${init.document.id}/versions/${init.version}/complete`, body, { clinic: clinicMode });
     pendingInit.current = null;
     if (done.uploadStatus === 'REJECTED') throw new Error(done.rejectReason ?? 'The file was rejected');
     setPhase('done');
@@ -65,7 +89,7 @@ export function DocumentUpload({ initPath, completePath, meta, onUploaded, inval
   const fail = (e: unknown) => { setPhase('error'); setError(e instanceof Error && !(e as { status?: number }).status ? e.message : errorMessage(e)); };
 
   async function start(f: File) {
-    setFile(f); setError(null); setProgress(0); pendingInit.current = null;
+    setFile(f); setError(null); setProgress(0); pendingInit.current = null; doneParts.current = new Map();
     if (f.size > MAX) { setPhase('error'); setError(`Files can be up to ${bytes(MAX)}.`); return; }
     if (!ACCEPT.split(',').includes(f.type)) { setPhase('error'); setError('Allowed: PDF, PNG, JPEG, WebP, GIF or HEIC.'); return; }
     try {

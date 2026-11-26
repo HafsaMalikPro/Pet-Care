@@ -26,7 +26,7 @@ _26 November 2026. Each issue: (1) complaint and source · (2) root cause or lik
    - `auth.int-spec.ts`: signed PUT with cookies and no CSRF header succeeds; forged token refused; look-alike paths still need CSRF (fails without the fix).
    - `file-upload.test.tsx`, 6 tests: automatic retry, Retry after a verification failure without a second upload, persistent failure shown.
    - Chrome `qa-reliability.spec.ts`: the transfer is aborted 3 times (connection lost), then **Retry** stores exactly one document with its file.
-6. **Limitations:** resumable multipart *within* one file is not used for small files; a dropped transfer restarts that file's bytes. The 24-hour expiry is not configurable per clinic.
+6. **Limitations:** files of 16 MB or less restart their bytes after a dropped connection; larger files on S3/R2 resume part by part (BUG-23, added 26 Nov). Server-side multipart is verified only by the live R2 test, which needs credentials. The 24-hour expiry is not configurable.
 
 ## U2. Lab results hard to access and compare
 1. **Complaint and source:** VitusVet, "sometimes doesn't sync up properly" (Capterra, S); record availability "vary from practice to practice" (vendor).
@@ -36,7 +36,7 @@ _26 November 2026. Each issue: (1) complaint and source · (2) root cause or lik
    - **New:** "Compare across visits": tests lined up by name (case and spacing ignored), oldest to newest, out-of-range values highlighted against each result's own reference range, and a trend arrow between the last two visits. Units are never mixed.
 4. **Files:** `frontend/src/lib/lab-compare.ts`, `frontend/src/app/(owner)/laboratory/page.tsx`.
 5. **Tests:** `lab-compare.test.ts`, 3 tests: ordering, alignment, missing values, high/low flags, unit mismatch, non-numeric results.
-6. **Limitations:** no chart (table and arrow only), and no Chrome test of the table (the QA seed has one result per pet). Explanations still depend on the vet's comments, or on the AI assistant when it is configured.
+6. **Limitations:** explanations still depend on the vet's comments, or on the AI assistant when it is configured. (A trend chart with a shaded reference range, and a Chrome test, were added 26 Nov.)
 
 ## U3. Reminders and notifications that don't follow reality
 1. **Complaint and source:** PetDesk V-06, V-07, V-08 (App Store); Capterra: "clients getting reminders via app that have already been completed" and "notifications for appointments that weren't scheduled" (S).
@@ -57,7 +57,7 @@ _26 November 2026. Each issue: (1) complaint and source · (2) root cause or lik
 5. **Tests:**
    - `notification-delivery.int-spec.ts`, 4 tests: all channels off → nothing; in-app off → hidden until email fails, then shown and counted; push unavailable → SKIPPED and visible; 3 racing duplicate notifies → one notification.
    - Earlier: the completed-visit reminder test, appointment, medication, vaccination and preventive reminder tests, and the worker dedupe test.
-6. **Limitations:** the "no reachable device" path is exercised by code review and the push-unavailable test, not with a live push service (that needs VAPID keys and a browser; live push was verified earlier this phase).
+6. **Limitations:** none known. The "no reachable device" path was verified live against Google FCM on 26 Nov (`test/live/push.live-spec.ts`).
 
 ## U4. Duplicate notifications
 1. **Complaint:** in the brief; **no first-hand report found** for these apps.
@@ -100,7 +100,7 @@ _26 November 2026. Each issue: (1) complaint and source · (2) root cause or lik
    - migration `20261127120000_share_link_scope` (CHECK constraint)
    - `frontend/src/components/pets/vet-share-links.tsx`, `frontend/src/app/shared/[token]/page.tsx`
 5. **Tests:** `share-links.int-spec.ts` (8 tests, including the scope test: no allergies, medications, visits, labs, records, documents or weights; invalid scope 422); Chrome: a kennel opens a vaccination-proof link and sees only vaccinations.
-6. **Limitations:** the vaccination certificate PDF and the share link are separate (the PDF download already exists). There are no clinic-signed certificates for external use.
+6. **Limitations:** there are no clinic-signed certificates for external use. **Added 26 Nov**, answering VitusVet G-04 ("when sharing records … newer ones do not [show]"): an opt-in **Include documents and images** on medical-summary links. The vet opens each file through a 5-minute signed URL; every opening is logged; files of other pets, deleted files, vaccination-proof links and revoked links all answer 404 (`share-links.int-spec.ts`, Chrome).
 
 ## U7. Data lost or locked after updates; multi-pet paywalls
 1. **Complaint:** 11pets V-01 to V-04 ("Most of the data was not migrated."), V-02 ("they want my money to access more than one of my animals").
@@ -122,3 +122,22 @@ _26 November 2026. Each issue: (1) complaint and source · (2) root cause or lik
 4. **Files:** unchanged this round (fixtures extended last round).
 5. **Tests:** `resource-isolation.int-spec.ts` (5 tests, DB fingerprint), `route-authorization`, the preventive-care carer and viewer tests.
 6. **Limitations:** owner isolation is enforced in the application layer (database RLS covers clinic tenants).
+
+## U9. Errors, freezes and crashes after updates
+1. **Complaint and source:**
+   - 11pets G-08 (Google Play, 5 Jul 2026): ""There was an error! Try again later." … it just gives errors and locks up and is nearly unusable"
+   - G-09: "App is not opening after the recent release"
+   - G-10: "It just keeps coming up with an error message."
+   - VitusVet G-07: "I hit Save several times - nothing happened."
+2. **Root cause found in PetCare:** data errors already had loading, error and retry states on every page, and mutation errors surface as messages. But **a rendering exception had no error boundary**: Next.js would replace the whole screen with its bare "Application error" page, with no way back but a reload, and the default 404 page was unbranded.
+3. **Strategy:**
+   - Error boundaries in every route group (owner, clinic, admin, public, sign-in, shared links), plus a root fallback (`global-error.tsx`) and a not-found page.
+   - The crash screen keeps the app shell, offers **Try again** (re-render without reload) and **Go to start**, shows a reference id for server errors, never shows internal error text, and logs only to the browser console.
+   - Unchanged: query retry for transient failures, inline form errors, and the mutation error handler (no silent save failures).
+4. **Files:**
+   - `frontend/src/components/layout/route-error.tsx`
+   - `frontend/src/app/{(owner),(clinic),(admin),(marketing),(auth),shared}/error.tsx`
+   - `frontend/src/app/global-error.tsx`
+   - `frontend/src/app/not-found.tsx`
+5. **Tests:** `route-error.test.tsx` (recoverable screen, Try again, reference shown, internal text hidden, local logging); Chrome: an unknown address returns 404 with the help page.
+6. **Limitations:** client errors are not sent to an error-tracking service; that needs a provider (`REMAINING_WORK.md` B4).

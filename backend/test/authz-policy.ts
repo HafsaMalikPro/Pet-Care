@@ -16,7 +16,7 @@ export const PUBLIC_ROUTES = [
   'GET /files/:token', 'PUT /files/:token',
   'GET /foods', 'GET /medications/catalog', 'GET /reference/settings', 'GET /species', 'GET /species/:code/breeds', 'GET /vaccines',
   'GET /health/live', 'GET /health/ready', 'GET /health/workers',
-  'GET /invitations/preview', 'GET /pet-transfers/preview', 'GET /shared/:token',
+  'GET /invitations/preview', 'GET /pet-transfers/preview', 'GET /shared/:token', 'GET /shared/:token/documents/:documentId',
 ].sort();
 
 /**

@@ -2112,6 +2112,8 @@ model PetShareLink {
   includeOwnerContact Boolean          @default(false)
   /// SUMMARY: medical summary for a vet · VACCINATIONS: vaccination proof only (boarding, groomers, daycare)
   scope               String           @default("SUMMARY")
+  /// Medical summary links only: the vet may open the pet's available documents and images (short-lived signed URLs).
+  includeDocuments    Boolean          @default(false)
   expiresAt           DateTime
   revokedAt           DateTime?
   accessCount         Int              @default(0)
@@ -2129,6 +2131,8 @@ model PetShareAccess {
   linkId     String       @db.Uuid
   accessedAt DateTime     @default(now())
   userAgent  String?
+  /// Set when the access opened a document rather than the summary.
+  documentId String?      @db.Uuid
   link       PetShareLink @relation(fields: [linkId], references: [id])
 
   @@index([linkId, accessedAt])

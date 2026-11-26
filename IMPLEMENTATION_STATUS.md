@@ -11,6 +11,7 @@ Details: `docs/USER_ISSUES_AND_SOLUTIONS.md` · tests: `docs/TESTING_REPORT.md` 
 | Notifications: nothing created when every channel is off; in-app hidden when off but restored if another channel fails; dead push subscriptions recorded as SKIPPED | **Verified**: integration |
 | Share links: "Vaccination proof only" scope for boarding, groomers and daycare | **Verified**: integration, Chrome |
 | Migrations | 19, all additive (3 new this round), fresh-database apply with no drift |
+| Pending tasks (26 Nov, latest) | **Verified:** lab trend chart; opt-in document access on share links; multipart uploads over 16 MB on S3/R2 (fixes production uploads, BUG-23); error boundaries and a not-found page (BUG-24); live FCM test of the dead-device path; 16 Google Play reviews added as evidence |
 | 1,000 concurrent users | Measured on the shared laptop: 0.01% errors, 0 cross-user leaks, p95 3.9 s (`docs/LOAD_TEST_RESULTS.md`). Production capacity needs staging hardware |
 
 

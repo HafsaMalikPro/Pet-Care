@@ -34,3 +34,16 @@ export function buildLabComparison(results: LabResult[]): Comparison {
   }
   return { dates: visits.map((r) => ({ id: r.id, date: r.resultDate, source: r.source })), rows: [...rows.values()].sort((a, b) => a.analyte.localeCompare(b.analyte)) };
 }
+
+/** Tests with at least two numeric values in one unit: the ones a trend chart can show honestly. */
+export function chartableRows(c: Comparison): ComparisonRow[] {
+  return c.rows.filter((r) => {
+    const cells = r.cells.filter((x): x is ComparisonCell => x != null && x.numeric != null);
+    return cells.length >= 2 && new Set(cells.map((x) => x.unit ?? '')).size === 1;
+  });
+}
+
+/** Chart points for one test: one per visit that measured it, oldest first. */
+export function seriesFor(c: Comparison, row: ComparisonRow, label: (iso: string) => string) {
+  return row.cells.flatMap((cell, i) => (cell?.numeric != null ? [{ x: label(c.dates[i].date), y: cell.numeric }] : []));
+}

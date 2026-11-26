@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { createHash } from 'crypto';
 import { sha256 } from '../../src/common/utils/crypto';
 import { PrismaService } from '../../src/infrastructure/database/prisma.service';
 import { auth, createPet, createTestApp, lastEmailTo, registerUser, TestUser } from '../utils';
@@ -64,6 +65,47 @@ describe('Share links for vets outside PetCare', () => {
     expect(view.vaccinations.map((v: { vaccine: string }) => v.vaccine)).toContain('Rabies');
     for (const k of ['allergies', 'conditions', 'prescriptions', 'consultations', 'labResults', 'records', 'documents', 'weights']) expect(view[k]).toBeUndefined();
     await share(owner, { scope: 'EVERYTHING' }).expect(422);
+  });
+
+  it('documents: closed by default; when allowed, the vet opens the pet’s files (logged) and nothing else', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
+    const upload = async (pet: string, title: string) => {
+      const init = (await http().post(`/api/v1/pets/${pet}/documents`).set(auth(owner)).send({ title, category: 'IMAGING', fileName: 'xray.pdf', mimeType: 'application/pdf', sizeBytes: pdf.length, checksumSha256: createHash('sha256').update(pdf).digest('hex') }).expect(201)).body.data;
+      await http().put(new URL(init.upload.url).pathname).set('Content-Type', 'application/pdf').send(pdf).expect(200);
+      await http().post(`/api/v1/documents/${init.document.id}/versions/1/complete`).set(auth(owner)).send({}).expect(200);
+      return init.document.id as string;
+    };
+    const docId = await upload(petId, 'Chest X-ray');
+    const otherPet = (await createPet(app, owner, 'Other')).id;
+    const otherDoc = await upload(otherPet, 'Not shared');
+
+    // Default link: titles only, no ids, the document route refuses.
+    const closed = (await share(owner).expect(201)).body.data;
+    const v1 = (await http().get(`/api/v1/shared/${closed.token}`).expect(200)).body.data;
+    expect(v1.documents[0].id).toBeUndefined();
+    await http().get(`/api/v1/shared/${closed.token}/documents/${docId}`).expect(404);
+
+    // Documents allowed: listed with ids, opened through a short-lived URL, byte-identical, logged.
+    const open = (await share(owner, { includeDocuments: true, label: 'Referral vet' }).expect(201)).body.data;
+    const v2 = (await http().get(`/api/v1/shared/${open.token}`).expect(200)).body.data;
+    expect(v2.documents.map((d: { id: string }) => d.id)).toContain(docId);
+    expect(v2.documents.map((d: { id: string }) => d.id)).not.toContain(otherDoc);
+    const signed = (await http().get(`/api/v1/shared/${open.token}/documents/${docId}`).set('User-Agent', 'ReferralClinic/1.0').expect(200)).body.data;
+    const file = await http().get(new URL(signed.url).pathname).buffer(true).parse((res, cb) => { const c: Buffer[] = []; res.on('data', (x: Buffer) => c.push(x)); res.on('end', () => cb(null, Buffer.concat(c))); }).expect(200);
+    expect(createHash('sha256').update(file.body as Buffer).digest('hex')).toBe(createHash('sha256').update(pdf).digest('hex'));
+    const access = await prisma.petShareAccess.findFirstOrThrow({ where: { linkId: open.id, documentId: docId } });
+    expect(access.userAgent).toBe('ReferralClinic/1.0');
+
+    // Another pet's document, a deleted document, a vaccination-proof link and a revoked link: all 404.
+    await http().get(`/api/v1/shared/${open.token}/documents/${otherDoc}`).expect(404);
+    const proof = (await share(owner, { scope: 'VACCINATIONS', includeDocuments: true }).expect(201)).body.data;
+    expect(proof.includeDocuments).toBe(false);
+    await http().get(`/api/v1/shared/${proof.token}/documents/${docId}`).expect(404);
+    await http().delete(`/api/v1/documents/${docId}`).set(auth(owner)).expect(200);
+    await http().get(`/api/v1/shared/${open.token}/documents/${docId}`).expect(404);
+    const again = await upload(petId, 'Follow-up X-ray');
+    await http().post(`/api/v1/share-links/${open.id}/revoke`).set(auth(owner)).expect(201);
+    await http().get(`/api/v1/shared/${open.token}/documents/${again}`).expect(404);
   });
 
   it('answers 404 for unknown, malformed, expired and revoked links', async () => {

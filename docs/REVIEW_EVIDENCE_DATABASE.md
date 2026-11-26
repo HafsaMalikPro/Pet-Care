@@ -7,7 +7,8 @@ _Collected 26 November 2026. Rules: nothing here is invented. Entries marked **V
 |---|---|
 | Apple App Store (apps.apple.com) | **Opened** (HTTP 200) for 11pets, PetDesk and VitusVet. The pages show about 10 recent reviews each. Individual star ratings were **not in the extracted text**, so they are reported as "not visible", not guessed. |
 | Capterra (PetDesk, ezyVet, Provet, Shepherd) | **Blocked** (HTTP 403 to automated access). Clinic-software findings are therefore **S** only. |
-| Reddit, Quora, Google Play | Searches returned **no matching threads or reviews**. Nothing is attributed to them. |
+| Google Play | **Read by rendering the listings in Chrome** (section G below). PetDesk's owner app was not found in the US store |
+| Reddit, Quora | Searches returned **no matching threads**. Nothing is attributed to them. |
 | Trustpilot (Pawp) | Search results were for similarly named companies (Pawfy, PawChamp, Pawtag); **none is attributed to Pawp**. |
 | Aggregators (justuseapp, kimola) | Automated NLP scores. Not used as evidence. |
 
@@ -40,6 +41,35 @@ Store-level facts on the same pages:
 - **VitusVet:** 4.9/5 from 11K ratings. The latest release is labelled as the VitusVet-to-VetHero transition.
 
 PetDesk's and VitusVet's high averages mean the complaints above are a minority of their reviews.
+
+## Verified Google Play reviews (G)
+Read on 26 November 2026 by rendering the public listings in Google Chrome (the review list is built by JavaScript, so a plain fetch shows nothing). Star ratings are from each review's "Rated N stars" label. 60 reviews were loaded per app (20 unique); listed here are the 1–3 star ones that matter for PetCare. **PetDesk's owner app was not found** in the US Play Store: the likely package ids answer 404, and search shows only "PetDesk Scribe".
+
+| ID | App | Date | Reviewer | Stars | Verbatim (excerpt) | Developer reply | PetCare relevance |
+|---|---|---|---|---|---|---|---|
+| G-01 | VitusVet ([Play](https://play.google.com/store/apps/details?id=com.vitusvet.android&hl=en_US)) | November 18, 2026 | Mike Smith | 1 | "It recently changed to "The Vet Hero" and I lost everything. All of their medical records, their weight history, even the photos of each pet - all gone now." | none shown | Data survives releases (R1) |
+| G-02 | VitusVet | November 14, 2026 | B | 2 | "now all of a sudden I have to log in and I have no email address associated?! what's vet hero?" | none shown | Account continuity across releases |
+| G-03 | VitusVet | September 18, 2026 | Kirk Ott | 2 | "I can no longer upload or save or pics for vaccinations records under Attachments -- the 'Take Photo' and 'Choose Existing' buttons do not work at all." | none shown | Uploads that work, or fail visibly (U1) |
+| G-04 | VitusVet | August 13, 2026 | S Sellers | 1 | "Adding pics to medical records for each pet has not worked for at least two years. Just shows a blank square and when sharing records several years old pics show but newer ones do not." | none shown | **Blank images** (U1); sharing includes all records (U6) |
+| G-05 | VitusVet | August 5, 2023 | Outlook Outlook | 2 | "the app won't let me add pictures to the medical records. Neither the take a picture or upload a picture button works." | asks them to contact support | U1 |
+| G-06 | VitusVet | September 8, 2023 | Angie Jordan Jones | 3 | "why can't I upload or take her photo to add to her account? Also, I clicked the Help button and received this error message..."Sorry, no app found to email."" | asks them to contact support | U1 |
+| G-07 | VitusVet | September 22, 2019 | A Google user | 1 | "I hit Save several times - nothing happened. I hit my phone's back button and the screen shows no pets." | none shown | Failed saves must show an error (A) |
+| G-08 | 11pets ([Play](https://play.google.com/store/apps/details?id=com.m11pets.elevenpets&hl=en_US)) | July 5, 2026 | Alexandra Asencio | 1 | ""There was an error! Try again later." If you like seeing these words over and over, this is the app for you. It used to be good, but now it just gives errors and locks up and is nearly unusable" | "Our team is working on it and will soon update the app." | **Errors and freezes** (A) |
+| G-09 | 11pets | July 21, 2026 | Rajesh Simiyon | 1 | "App is not opening after the recent release.Its saying "unexpected error occurred"" | "the issue has been resolved" | Updates must not break the app (A) |
+| G-10 | 11pets | July 18, 2026 | Abby J | 1 | "I can't access the app at all anymore. It just keeps coming up with an error message." | asks them to contact support | A |
+| G-11 | 11pets | November 27, 2023 | Greg | 1 | "it keeps logging me out, and many of my reminders disappeared. Even when I do put them back in, they fail to remind me of tasks" … "the app update changed my dog's birthday and measurement preferences" | apologises; cites the urgent update | **Reminders lost or not firing**; data changed by an update (C, R1) |
+| G-12 | 11pets | October 12, 2023 | Binaya Dangol | 1 | "Tasks still do not work correctly, it keeps showing me next year's tasks instead of today's or tomorrow's" | says a new version fixes it | Recurring schedules (C) |
+| G-13 | 11pets | January 6, 2026 | Tory Travis | 1 | "locking me out of literally years worth of info isn't cool" | "We don’t lock users out of their data, but login issues can happen…" | Records never plan-gated (R1) |
+| G-14 | 11pets | January 12, 2024 | Jonika Oh | 2 | "Free version only can access one pet record." | apologises; cites the update | **Multi-pet paywall** (E) |
+| G-15 | 11pets | December 19, 2022; October 22, 2022; October 9, 2022 | Harley Davidson-Jones; M Rai; Patrick Ciuch | 1 each | "Introducing such a high premium subscription…"; "$80 annual subscription paid upfront!?"; "before they get me to pay 50€ per year to make it still accessible!!" | apologies citing a misunderstanding | Subscription frustration (PetCare has no payments) |
+| G-16 | 11pets | March 5, 2025 | Alejandra Arnott | 1 | "I paid a "lifetime subscription" but only for a newer v…" (text cut off in the listing) | apologises; cites the update | Advertised features not kept |
+
+**Recurrence (verified, Play and App Store together):**
+- Blank or failed image and attachment uploads: G-03 to G-06, V-05.
+- Data lost after updates: G-01, G-11, V-01 to V-04.
+- Errors and freezes: G-08 to G-10.
+- Paywalls on existing data or multiple pets: G-13 to G-15, V-02.
+- Reminders disappearing or wrong: G-11, G-12, V-06 to V-08.
 
 ## Secondary leads (S): search summaries only, not opened
 | ID | Competitor | Where (per search) | Summary as reported by the search tool | Status |

@@ -1,5 +1,24 @@
 # Testing report: complaint-resolution round
 
+## Pending-task completion (26 November 2026, latest)
+| Check | Result |
+|---|---|
+| Backend unit | **69 / 69** |
+| Backend integration, both DB roles | **295 / 295** each: 294 passed in the full run; the one failure was the API-matrix document, which needed regenerating for the new route (337 endpoints) and passes after regeneration |
+| Live push, Google FCM (`test/live/push.live-spec.ts`, QA VAPID keys) | **1 / 1**: dead subscription refused by FCM and deleted by PetCare; delivery SKIPPED "No reachable device"; notification kept in-app |
+| Frontend Vitest | **125 / 125**, then **126** with the crash-screen test (added after the run, passed on its own) |
+| Frontend production build | ✅ |
+| Chrome E2E, full suite (48) | 43 passed, 4 failed, 1 skipped (opt-in live push). The 4 failures happened while the Mac slept with the lid closed (the run took 1.6 h): 2 timeouts, the realtime environment case, and a dashboard check whose same-day QA appointments had moved into the past. **All 4 pass on fresh QA data with the machine awake** |
+| New Chrome tests (`qa-reliability.spec.ts`, 6) | Pass: offline message queue, interrupted upload, vaccination proof, lab comparison and chart, a vet opening a shared document, the not-found page |
+| Google Play evidence | 16 verified reviews read by rendering the listings in Chrome (`REVIEW_EVIDENCE_DATABASE.md`, G-01 to G-16) |
+
+Added in this pass:
+- lab trend chart;
+- document access in share links (opt-in, logged, 5-minute signed URLs);
+- client-side multipart uploads for files over 16 MB on S3/R2 (BUG-23);
+- error boundaries and a not-found page (BUG-24).
+
+
 _26 November 2026, this machine. All runs against real PostgreSQL 15 and Redis. Backend integration ran twice: as the schema owner, and as the restricted `petcare_app` role (NOBYPASSRLS, row-level security enforced). Chrome E2E ran against the production web build, the real API and a freshly seeded QA database._
 
 ## Results

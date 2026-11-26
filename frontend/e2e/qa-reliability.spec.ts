@@ -89,3 +89,61 @@ test('vaccination proof for a boarding facility shows vaccinations and nothing e
   await expect(k.getByText('Current and recent medications')).toHaveCount(0);
   await kennel.close();
 });
+
+test('lab results from different visits line up for comparison, with out-of-range values and a trend chart', async ({ page }) => {
+  await signIn(page, 'qa.rahul@qa.petcare.test');
+  const csrf = async () => (await page.context().cookies()).find((c) => c.name === 'pc_csrf')?.value ?? '';
+  const tag = Date.now().toString().slice(-5);
+  const lab = `Home lab ${tag}`;
+  for (const [d, a, c] of [['2026-05-01', '60', '1.2'], ['2026-10-01', '130', '1.4']] as const) {
+    const token = await csrf();
+    const r = await page.request.post(`${BASE}/api/v1/pets/${qa!.pets.milo}/lab-results`, { headers: { 'X-CSRF-Token': token }, data: { resultDate: d, laboratory: lab, values: [{ analyte: `ALT ${tag}`, value: a, unit: 'U/L', referenceLow: 10, referenceHigh: 100 }, { analyte: `Creatinine ${tag}`, value: c, unit: 'mg/dL', referenceLow: 0.5, referenceHigh: 1.8 }] } });
+    expect(r.status(), await r.text()).toBe(201);
+  }
+  await page.goto(`/laboratory?pet=${qa!.pets.milo}`);
+  const cmp = page.getByTestId('lab-comparison');
+  await expect(cmp).toBeVisible();
+  const alt = cmp.getByRole('row').filter({ hasText: `ALT ${tag}` });
+  await expect(alt.getByRole('cell', { name: '60', exact: true })).toBeVisible();
+  await expect(alt.getByText('130 (high)')).toBeVisible();
+  await expect(alt.getByLabel('Trend up')).toBeVisible();
+  await expect(cmp.getByTestId('lab-trend')).toBeVisible();
+  await cmp.getByLabel('Test to chart').selectOption(`Creatinine ${tag}`);
+  await expect(cmp.getByRole('img', { name: `Creatinine ${tag} across visits` })).toBeVisible();
+});
+
+test('a vet opens a shared document from a link that allows documents; the owner sees the opening', async ({ page, browser }) => {
+  await signIn(page, 'qa.amelia@qa.petcare.test');
+  await page.goto(`/pets/${qa!.pets.bella}`);
+  await page.getByRole('tab', { name: 'Sharing' }).click();
+  const box = page.getByTestId('vet-share-links');
+  const label = `Referral ${Date.now().toString().slice(-5)}`;
+  await box.getByLabel('Who is it for? (optional)').fill(label);
+  await box.getByLabel('Include documents and images').click();
+  await box.getByRole('button', { name: 'Create link' }).click();
+  const url = (await box.getByTestId('fresh-share-link').locator('code').textContent())!.trim();
+
+  const vet = await browser.newContext();
+  const v = await vet.newPage();
+  await v.goto(url);
+  const opened = vet.waitForEvent('page');
+  await v.getByRole('button', { name: 'Open' }).first().click();
+  const doc = await opened;
+  await doc.waitForURL(/\/files\//);
+  const res = await vet.request.get(doc.url()); // the short-lived signed link the vet was given
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('application/pdf');
+  expect((await res.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  await vet.close();
+
+  await page.reload();
+  await page.getByRole('tab', { name: 'Sharing' }).click();
+  await expect(page.getByTestId('vet-share-links').getByRole('listitem').filter({ hasText: label }).getByText(/Opened 2 times/)).toBeVisible(); // summary + document
+});
+
+test('an unknown address shows a helpful page, not a blank error', async ({ page }) => {
+  const res = await page.goto('/this-page-does-not-exist');
+  expect(res?.status()).toBe(404);
+  await expect(page.getByTestId('not-found')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Go to the home page' })).toBeVisible();
+});
