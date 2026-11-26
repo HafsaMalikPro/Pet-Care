@@ -2,7 +2,7 @@
 
 ## Current status (26 November 2026)
 - **Builds and checks:** `tsc` 0 errors; ESLint 0 errors and **0 warnings**; `nest build` OK; 14 migrations apply to an empty database with no schema drift; `pnpm audit` clean.
-- **Tests:** 68/68 unit. Integration: 261/261 as the owner role and 260/261 as the `petcare_app` RLS role; the one failure exposed BUG-17. After that fix the affected suites pass as both roles. Details and the incomplete final re-run: `TESTING_STATUS.md` §0.
+- **Tests:** 68/68 unit; integration **262/262** as the owner role and **262/262** as the `petcare_app` RLS role (`TESTING_STATUS.md` §0).
 - **Fixed in this pass:**
   - booking deadlocks and pool starvation (BUG-08/09);
   - audit snapshots (BUG-16);

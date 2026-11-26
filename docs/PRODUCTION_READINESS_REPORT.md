@@ -70,8 +70,8 @@ Earlier in this phase (commits `ec3f221`, `ca68db0`):
 |---|---|
 | Backend type check, lint | 0 errors, **0 warnings** |
 | Backend unit tests | **68 / 68** |
-| Backend integration tests, owner role (30 suites) | **261 / 261** (code with every fix except BUG-17) |
-| Backend integration tests, `petcare_app` NOBYPASSRLS role (RLS enforced) | **260 / 261** on the same code; the failure exposed BUG-17. After the fix, the affected suites pass 13/13 as both roles. **A full re-run after that fix did not complete**: the Mac kept going to sleep mid-run (`TESTING_STATUS.md` §0) |
+| Backend integration tests, owner role (30 suites) | **262 / 262** |
+| Backend integration tests, `petcare_app` NOBYPASSRLS role (RLS enforced) | **262 / 262** |
 | Backend production build | ✅ |
 | Migrations on an empty database | 14 applied; `migrate diff` against the schema: no difference |
 | Frontend type check, lint | 0 errors, **0 warnings** |

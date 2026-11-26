@@ -5,10 +5,9 @@
 |---|---|
 | Backend type check / lint / build | 0 errors, 0 warnings / ✅ |
 | Backend unit (Jest) | **68 / 68** |
-| Backend integration, owner role (full suite, 30 suites) | **261 / 261**, on the code with every fix except BUG-17 |
-| Backend integration, `petcare_app` NOBYPASSRLS role (full suite) | **260 / 261** on the same code. The one failure was the assistant-grounding test, which exposed BUG-17 |
-| After the BUG-17 fix | The affected suites (`transfers-security`, `assistant`; 13 tests, including the new ranking regression test) pass **13 / 13 as both roles**. The regression test fails without the fix |
-| Full re-run after the BUG-17 fix | **Not completed.** The Mac repeatedly entered sleep during the run (`pmset` log: "Entering Sleep state", 01:57–02:27). Jest timers jumped (suite times of 900–2,100 s), and 36 tests in 5 suites failed with 30 s hook timeouts and closed Redis connections. `caffeinate -i` cannot prevent it: the lid was closed and the Mac was on battery (`AppleClamshellState = Yes`). This is not a code result. Re-run with the machine awake: `pnpm --filter backend test:int` (and with `TEST_RUNTIME_DATABASE_URL` for the RLS role) |
+| Backend integration, owner role (full suite, 30 suites, final code) | **262 / 262** (229 s) |
+| Backend integration, `petcare_app` NOBYPASSRLS role (full suite, final code) | **262 / 262** (235 s) |
+| History of this pass | Before the BUG-17 fix: 261/261 as the owner role and 260/261 as the RLS role (the failure exposed BUG-17). One later attempt was invalid because the Mac slept with the lid closed (36 hook timeouts, suite times of 900–2,100 s); it was re-run with the machine awake (the two rows above) |
 | Migrations on an empty database | 14 applied; no drift against `schema.prisma` |
 | Frontend type check / lint / build | 0 errors, 0 warnings / ✅ (80 pages) |
 | Vercel-style clean build (`VERCEL=1`, clean clone) | ✅ |
