@@ -11,7 +11,7 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 ## Summary
 | Routes | Public | In an object-level sweep | With a functional test |
 |---|---|---|---|
-| 327 | 35 | 173 | 327 (100%) |
+| 336 | 36 | 181 | 336 (100%) |
 
 ## Routes
 | Method | Path | Access | Denied (sweeps) | Object-level (BOLA) | Functional test |
@@ -313,7 +313,11 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | POST | `/pets/:petId/photo/complete` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/pets/:petId/photo/upload-url` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | GET | `/pets/:petId/prescriptions` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| GET | `/pets/:petId/preventive-care` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/pets/:petId/preventive-care` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/pets/:petId/restore` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| GET | `/pets/:petId/share-links` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/pets/:petId/share-links` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | GET | `/pets/:petId/timeline` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | GET | `/pets/:petId/transfers` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/pets/:petId/transfers` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
@@ -326,11 +330,16 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | GET | `/prescriptions/:prescriptionId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | PATCH | `/prescriptions/:prescriptionId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/prescriptions/:prescriptionId/discontinue` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| PATCH | `/preventive-care/:planId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/preventive-care/:planId/doses` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| DELETE | `/preventive-doses/:doseId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | DELETE | `/push-subscriptions` | signed-in user | 401 | — | ✅ |
 | POST | `/push-subscriptions` | signed-in user | 401 | — | ✅ |
 | GET | `/push/public-key` | signed-in user | 401 | — | ✅ |
 | GET | `/reference/settings` | public | — | — | ✅ |
 | POST | `/reviews/:id/report` | signed-in user | 401 | excluded: By design: published reviews are public and any signed-in user may report one (operations.int-spec). | ✅ |
+| POST | `/share-links/:linkId/revoke` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| GET | `/shared/:token` | public | — | — | ✅ |
 | GET | `/species` | public | — | — | ✅ |
 | GET | `/species/:code/breeds` | public | — | — | ✅ |
 | GET | `/subscriptions/me` | signed-in user | 401 | — | ✅ |

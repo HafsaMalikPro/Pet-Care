@@ -6,7 +6,7 @@ import { safeNext } from './lib/safe-redirect';
  * Route protection (UX only; the API enforces authorization on every request).
  * pc_session is a non-secret indicator cookie that exists while a refresh session is live.
  */
-export const PROTECTED = ['/dashboard', '/pets', '/medical-records', '/vaccinations', '/medications', '/prescriptions', '/laboratory', '/appointments', '/nutrition', '/activity', '/grooming', '/caregivers', '/household', '/reports', '/notifications', '/settings', '/messages', '/billing', '/assistant', '/book', '/clinic', '/admin', '/onboarding', '/support'];
+export const PROTECTED = ['/dashboard', '/pets', '/medical-records', '/vaccinations', '/medications', '/preventive-care', '/prescriptions', '/laboratory', '/appointments', '/nutrition', '/activity', '/grooming', '/caregivers', '/household', '/reports', '/notifications', '/settings', '/messages', '/billing', '/assistant', '/book', '/clinic', '/admin', '/onboarding', '/support'];
 const AUTH_ONLY = ['/login', '/register'];
 
 export function proxy(req: NextRequest) {

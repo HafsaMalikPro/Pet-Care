@@ -9,7 +9,7 @@ const blocked = (path: string) => {
 
 describe('robots.txt', () => {
   it('keeps private areas out of crawlers', () => {
-    for (const p of ['/dashboard', '/pets/123', '/clinic', '/clinic/calendar', '/admin/users', '/api/v1/me', '/settings']) expect(blocked(p), p).toBe(true);
+    for (const p of ['/dashboard', '/pets/123', '/clinic', '/clinic/calendar', '/admin/users', '/api/v1/me', '/settings', '/shared/abc']) expect(blocked(p), p).toBe(true);
   });
   it('leaves the public directory and content indexable', () => {
     for (const p of ['/', '/clinics', '/clinics/harbor-view', '/doctors/abc', '/blog/post', '/library', '/pet-health']) expect(blocked(p), p).toBe(false);

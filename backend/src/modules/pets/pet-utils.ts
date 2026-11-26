@@ -1,4 +1,4 @@
-import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { PrismaService, Tx } from '../../infrastructure/database/prisma.service';
 
 export function differenceInMonthsUtc(a: Date, b: Date) {
   let m = (a.getUTCFullYear() - b.getUTCFullYear()) * 12 + (a.getUTCMonth() - b.getUTCMonth());
@@ -9,7 +9,8 @@ export function differenceInMonthsUtc(a: Date, b: Date) {
 export const asDate = (s?: string | null) => (s ? new Date(s.length === 10 ? `${s}T00:00:00.000Z` : s) : undefined);
 
 /** Timezone used for a pet's reminders: its primary owner's timezone. */
-export async function petTimezone(prisma: PrismaService, petId: string): Promise<string> {
+/** Pass `tx` when calling inside a transaction: a shared-client query there needs a second pooled connection. */
+export async function petTimezone(prisma: Pick<Tx, 'pet'>, petId: string): Promise<string> {
   const p = await prisma.pet.findUnique({ where: { id: petId }, select: { primaryOwner: { select: { profile: { select: { timezone: true } } } } } });
   return p?.primaryOwner.profile?.timezone ?? 'UTC';
 }

@@ -91,7 +91,7 @@ export class LifestyleService {
 
   // Grooming & dental (next-due dates create reminders)
   private async syncDue(tx: Tx, source: 'GROOMING' | 'DENTAL', id: string, petId: string, nextDueAt: Date | null, version: number) {
-    const tz = await petTimezone(this.prisma, petId);
+    const tz = await petTimezone(tx, petId);
     await this.reminders.sync(tx, source, id, version, dueDateReminder(`${source.toLowerCase()}.due`, nextDueAt, petId, tz));
   }
   async grooming(u: AuthUser, petId: string, limit?: number) {
@@ -145,7 +145,7 @@ export class LifestyleService {
   async syncFeedingReminders(tx: Tx, planId: string) {
     const plan = await tx.feedingPlan.findUniqueOrThrow({ where: { id: planId } });
     if (!plan.active || !plan.remindersEnabled) { await this.reminders.cancelAll(tx, 'FEEDING', planId); return; }
-    const tz = await petTimezone(this.prisma, plan.petId);
+    const tz = await petTimezone(tx, plan.petId);
     const horizon = new Date(Date.now() + MEDICATION_HORIZON_HOURS * 3_600_000);
     const out: Date[] = [];
     let day = zonedDateParts(new Date(), tz).dateIso;

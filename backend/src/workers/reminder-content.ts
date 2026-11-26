@@ -57,6 +57,13 @@ export async function buildReminderMessage(prisma: PrismaService, r: Reminder): 
       const label = row.type.replace(/_/g, ' ').toLowerCase();
       return { valid: true, userIds: await petRecipients(prisma, row.petId, 'GROOMING'), category: 'CARE', title: `${row.pet.name}: ${label} due today`, body: `You scheduled ${label} for today.`, link: `/grooming?pet=${row.petId}` };
     }
+    case 'PREVENTIVE': {
+      const p = await prisma.preventivePlan.findUnique({ where: { id: r.sourceId }, include: { pet: { select: { name: true, status: true } } } });
+      if (!p || !p.active || !p.nextDueAt || p.version !== r.sourceVersion || p.pet.status !== 'ACTIVE') return { valid: false, reason: 'plan changed or dose recorded' };
+      const what = { DEWORMING: 'Deworming', FLEA_TICK: 'Flea & tick treatment', HEARTWORM: 'Heartworm prevention', OTHER: p.productName }[p.kind];
+      const day = fmtDay(p.nextDueAt);
+      return { valid: true, userIds: await petRecipients(prisma, p.petId, 'MEDICATION'), category: 'MEDICATION', title: r.kind === 'preventive.due' ? `${p.pet.name}: ${what} due today` : `${p.pet.name}: ${what} due ${day}`, body: `${p.productName}. Record the dose in PetCare once it is given.`, link: `/preventive-care?pet=${p.petId}` };
+    }
     case 'FEEDING': {
       const p = await prisma.feedingPlan.findUnique({ where: { id: r.sourceId }, include: { pet: { select: { name: true, status: true } } } });
       if (!p || !p.active || !p.remindersEnabled || Math.floor(p.updatedAt.getTime() / 1000) !== r.sourceVersion || p.pet.status !== 'ACTIVE') return { valid: false, reason: 'plan changed' };
@@ -73,4 +80,5 @@ export const REMINDER_QUEUE_FOR: Record<string, string> = {
   GROOMING: 'care-reminders',
   DENTAL: 'care-reminders',
   FEEDING: 'care-reminders',
+  PREVENTIVE: 'medication-reminders',
 };

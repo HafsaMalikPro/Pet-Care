@@ -293,6 +293,7 @@ describe('Security hardening', () => {
 
     it('redacts tokens from logged URLs', () => {
       expect(redactUrl('/api/v1/files/abc.def?download=1')).toBe('/api/v1/files/[redacted]?download=1');
+      expect(redactUrl('/api/v1/shared/AbC_dEf-123')).toBe('/api/v1/shared/[redacted]');
       expect(redactUrl('/api/v1/invitations/preview?token=secret123&x=1')).toBe('/api/v1/invitations/preview?token=[redacted]&x=1');
       expect(redactUrl('/api/v1/auth/google/callback?code=abc&state=def')).toBe('/api/v1/auth/google/callback?code=[redacted]&state=[redacted]');
     });

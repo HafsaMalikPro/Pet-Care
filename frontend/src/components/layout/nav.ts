@@ -27,6 +27,7 @@ export const OWNER_NAV: NavGroup[] = [
     { href: '/medical-records', label: 'Medical records', icon: FileText },
     { href: '/vaccinations', label: 'Vaccinations', icon: Syringe },
     { href: '/medications', label: 'Medications', icon: Pill },
+    { href: '/preventive-care', label: 'Preventive care', icon: ShieldCheck },
     { href: '/laboratory', label: 'Lab results', icon: FlaskConical },
   ] },
   { label: 'Daily care', items: [

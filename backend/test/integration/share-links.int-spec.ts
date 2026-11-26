@@ -1,0 +1,115 @@
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { sha256 } from '../../src/common/utils/crypto';
+import { PrismaService } from '../../src/infrastructure/database/prisma.service';
+import { auth, createPet, createTestApp, lastEmailTo, registerUser, TestUser } from '../utils';
+
+/** Read-only links that let a vet outside PetCare see a pet's medical summary. */
+describe('Share links for vets outside PetCare', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let owner: TestUser;
+  let petId: string;
+  const http = () => request(app.getHttpServer());
+  const share = (u: TestUser, body: Record<string, unknown> = {}, pet = petId) => http().post(`/api/v1/pets/${pet}/share-links`).set(auth(u)).send(body);
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+    owner = await registerUser(app);
+    petId = (await createPet(app, owner, 'Pepper')).id;
+    await http().post(`/api/v1/pets/${petId}/allergies`).set(auth(owner)).send({ allergen: 'Chicken', severity: 'MODERATE' }).expect(201);
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('shows a curated summary without login, stores only the token hash, and logs each view', async () => {
+    const link = (await share(owner, { label: 'Dr Smith, Riverside Vets' }).expect(201)).body.data;
+    expect(link.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const row = await prisma.petShareLink.findUniqueOrThrow({ where: { id: link.id } });
+    expect(row.tokenHash).toBe(sha256(link.token));
+    expect(JSON.stringify(row)).not.toContain(link.token);
+    expect(row.expiresAt.getTime() - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+
+    const view = (await http().get(`/api/v1/shared/${link.token}`).set('User-Agent', 'ClinicBrowser/1.0').expect(200)).body.data;
+    expect(view.pet.name).toBe('Pepper');
+    expect(view.allergies.map((a: { allergen: string }) => a.allergen)).toContain('Chicken');
+    expect(view.label).toBe('Dr Smith, Riverside Vets');
+    // Without consent to share contact details: name only, no email, insurance or emergency contacts.
+    expect(view.sharedBy).toEqual({ name: expect.any(String) });
+    expect(JSON.stringify(view)).not.toContain(owner.email);
+    expect(view.insurance).toBeUndefined();
+    expect(view.emergencyContacts).toEqual([]);
+
+    const list = (await http().get(`/api/v1/pets/${petId}/share-links`).set(auth(owner)).expect(200)).body.data;
+    const mine = list.find((l: { id: string }) => l.id === link.id);
+    expect(mine).toMatchObject({ status: 'ACTIVE', accessCount: 1 });
+    expect(mine.tokenHash).toBeUndefined();
+    expect(mine.accesses[0].userAgent).toBe('ClinicBrowser/1.0');
+  });
+
+  it('includes contact details only when the owner opts in', async () => {
+    const link = (await share(owner, { includeOwnerContact: true }).expect(201)).body.data;
+    const view = (await http().get(`/api/v1/shared/${link.token}`).expect(200)).body.data;
+    expect(view.sharedBy.email).toBe(owner.email);
+  });
+
+  it('answers 404 for unknown, malformed, expired and revoked links', async () => {
+    await http().get(`/api/v1/shared/${'A'.repeat(43)}`).expect(404);
+    await http().get('/api/v1/shared/short').expect(404);
+    await http().get(`/api/v1/shared/${'%27%20OR%201%3D1--'.padEnd(43, 'x')}`).expect(404);
+    const expired = (await share(owner, { expiresInDays: 1 }).expect(201)).body.data;
+    await prisma.petShareLink.update({ where: { id: expired.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await http().get(`/api/v1/shared/${expired.token}`).expect(404);
+    const revoked = (await share(owner).expect(201)).body.data;
+    await http().get(`/api/v1/shared/${revoked.token}`).expect(200);
+    await http().post(`/api/v1/share-links/${revoked.id}/revoke`).set(auth(owner)).expect(201);
+    await http().get(`/api/v1/shared/${revoked.token}`).expect(404);
+    const statuses = (await http().get(`/api/v1/pets/${petId}/share-links`).set(auth(owner)).expect(200)).body.data.map((l: { id: string; status: string }) => [l.id, l.status]);
+    expect(Object.fromEntries(statuses)).toMatchObject({ [expired.id]: 'EXPIRED', [revoked.id]: 'REVOKED' });
+    expect(await prisma.auditLog.count({ where: { entityId: petId, action: 'pet.share_link_revoke' } })).toBeGreaterThanOrEqual(1);
+  });
+
+  it('only owners create, list and revoke links; caregivers and strangers cannot', async () => {
+    const sitter = await registerUser(app);
+    await prisma.petAccessPermission.create({ data: { petId, userId: sitter.id, permissions: ['VIEW_PET_PROFILE', 'VIEW_MEDICAL_RECORDS'], grantedById: owner.id } });
+    await share(sitter).expect(403);
+    await http().get(`/api/v1/pets/${petId}/share-links`).set(auth(sitter)).expect(403);
+    const link = (await share(owner).expect(201)).body.data;
+    await http().post(`/api/v1/share-links/${link.id}/revoke`).set(auth(sitter)).expect(403);
+    const stranger = await registerUser(app);
+    expect([403, 404]).toContain((await share(stranger)).status);
+    expect([403, 404]).toContain((await http().post(`/api/v1/share-links/${link.id}/revoke`).set(auth(stranger))).status);
+    await http().get(`/api/v1/shared/${link.token}`).expect(200);
+  });
+
+  it('validates the expiry and caps active links per pet', async () => {
+    await share(owner, { expiresInDays: 0 }).expect(422);
+    await share(owner, { expiresInDays: 31 }).expect(422);
+    await share(owner, { label: 'x'.repeat(121) }).expect(422);
+    const pet = (await createPet(app, owner, 'Capped')).id;
+    for (let i = 0; i < 20; i++) await share(owner, {}, pet).expect(201);
+    expect((await share(owner, {}, pet).expect(409)).body.error.code).toBe('TOO_MANY_SHARE_LINKS');
+  });
+
+  it('links stop working when the pet is transferred to a new owner', async () => {
+    const pet = (await createPet(app, owner, 'Moving')).id;
+    const link = (await share(owner, {}, pet).expect(201)).body.data;
+    const newOwner = await registerUser(app);
+    await http().post(`/api/v1/pets/${pet}/transfers`).set(auth(owner)).send({ email: newOwner.email }).expect(201);
+    const token = ((await lastEmailTo(newOwner.email))!.text.match(/token=([A-Za-z0-9_-]+)/) ?? [])[1];
+    await http().post('/api/v1/pet-transfers/accept').set(auth(newOwner)).send({ token }).expect(200);
+    await http().get(`/api/v1/shared/${link.token}`).expect(404);
+    expect((await prisma.petShareLink.findUniqueOrThrow({ where: { id: link.id } })).revokedAt).not.toBeNull();
+  });
+
+  it('a link whose creator lost owner access stops working even without an explicit revoke', async () => {
+    const coOwnerPet = (await createPet(app, owner, 'Orphan')).id;
+    const link = (await share(owner, {}, coOwnerPet).expect(201)).body.data;
+    const other = await registerUser(app);
+    const otherHousehold = (await prisma.pet.findUniqueOrThrow({ where: { id: (await createPet(app, other, 'Theirs')).id } })).householdId;
+    // Ownership changed outside the transfer flow (e.g. an admin correction): new owner and household.
+    await prisma.pet.update({ where: { id: coOwnerPet }, data: { primaryOwnerId: other.id, householdId: otherHousehold } });
+    await http().get(`/api/v1/shared/${link.token}`).expect(404);
+  });
+});

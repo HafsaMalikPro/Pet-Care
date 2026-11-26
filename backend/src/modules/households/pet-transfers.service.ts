@@ -141,6 +141,8 @@ export class PetTransfersService {
         const petIds = i.petIds.filter((p) => p !== t.petId);
         await tx.householdInvitation.update({ where: { id: i.id }, data: petIds.length || i.role === 'PET_OWNER' ? { petIds } : { petIds, status: 'REVOKED' } });
       }
+      // Links the previous owner shared with outside vets end with their ownership.
+      await tx.petShareLink.updateMany({ where: { petId: t.petId, revokedAt: null }, data: { revokedAt: new Date() } });
       return tx.pet.update({ where: { id: t.petId }, data: { primaryOwnerId: user.id, householdId: household.id } });
     });
     const recipient = await this.prisma.userProfile.findUnique({ where: { userId: user.id } });

@@ -2,11 +2,11 @@ import { RequestMethod } from '@nestjs/common';
 import type { Params } from 'nestjs-pino';
 
 /** Structured JSON logging with request IDs; secrets and medical payloads are redacted. */
-/** Signed file tokens (path) and one-time tokens/codes (query) must never reach the logs. */
+/** Signed file tokens and share-link tokens (path) and one-time tokens/codes (query) must never reach the logs. */
 export function redactUrl(url: string | undefined): string | undefined {
   if (!url) return url;
   return url
-    .replace(/(\/files\/)[^/?#]+/, '$1[redacted]')
+    .replace(/(\/(?:files|shared)\/)[^/?#]+/, '$1[redacted]')
     .replace(/([?&](?:token|code|state|signature|sig|key|secret|password)=)[^&#]*/gi, '$1[redacted]');
 }
 

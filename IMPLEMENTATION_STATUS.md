@@ -1,5 +1,24 @@
 # PetCare: Implementation Status
 
+## Competitor and complaint round (26 November 2026)
+Research: `docs/COMPETITOR_RESEARCH.md`, `docs/USER_COMPLAINT_ANALYSIS.md`, `docs/REVIEW_EVIDENCE_DATABASE.md` (17 verified review quotes from App Store pages; clinic-software findings are secondary, because Capterra blocks automated access).
+
+| Item | Status |
+|---|---|
+| Preventive care (deworming, flea & tick, heartworm): plans, dose history, derived due dates, reminders, double-dose guard, course end, dashboard card | **Verified**: 9 integration tests and a Chrome workflow |
+| Share with any vet: expiring, revocable, logged read-only links; public summary page | **Verified**: 7 integration tests and a Chrome workflow |
+| Reminder regression: a completed visit leaves no reminders, and stale ones are refused at send time | **Verified** |
+| Three more out-of-transaction queries fixed (grooming/dental, feeding and vaccination reminder sync), plus a static guard test | **Verified** (the guard fails if the vaccination fix is reverted) |
+| Share tokens redacted from request logs | **Verified** |
+| Endpoints | 336, all in the route sweep and API matrix |
+| Proposals not implemented | Consultation templates, clinical task queue, custom trackers, structured import, admin security view (`docs/FEATURE_ROADMAP.md`) |
+| Decisions needed | Livestock species, a drug-interaction data source, AI import, client merge (`docs/FEATURE_ROADMAP.md`) |
+| Not re-measured | Capacity at 1,000+ users: only the earlier laptop figure exists (p95 3.6 s at 1,000 VUs, `docs/LOAD_TEST_RESULTS.md`); it needs staging hardware |
+
+---
+_Sections below are earlier snapshots._
+
+
 _Last updated: 2026-11-25 · Hardening programme Phases 1–3 (audit, scalability, security) complete. **Not deployed. Ready for a staging deployment; not production-ready** (see section 0 and "Remaining risks and blockers")._
 
 Legend: **Verified** = automated tests executed and passing on this machine · **Implemented** = code exists, not proven against the real external service · **Pending** = not done.

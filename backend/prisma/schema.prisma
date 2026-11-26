@@ -397,6 +397,7 @@ enum ReminderSource {
   GROOMING
   DENTAL
   FEEDING
+  PREVENTIVE
 }
 
 enum ReminderStatus {
@@ -600,16 +601,16 @@ model OAuthAccount {
 }
 
 model EmailVerification {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @db.Uuid
-  tokenHash String    @unique
-  expiresAt DateTime
-  usedAt    DateTime?
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @db.Uuid
+  tokenHash           String    @unique
+  expiresAt           DateTime
+  usedAt              DateTime?
   /// Re-registration of an unverified address: the credentials verification will apply (argon2id hash).
   pendingPasswordHash String?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  user      User      @relation(fields: [userId], references: [id])
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  user                User      @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@map("email_verifications")
@@ -923,6 +924,8 @@ model Pet {
   activityLogs        ActivityLog[]
   groomingLogs        GroomingLog[]
   dentalLogs          DentalLog[]
+  preventivePlans     PreventivePlan[]
+  shareLinks          PetShareLink[]
   reminders           Reminder[]
   invoices            Invoice[]
   careAssignments     CareAssignment[]
@@ -2096,6 +2099,81 @@ model ActivityLog {
 
   @@index([petId, startedAt])
   @@map("activity_logs")
+}
+
+/// Read-only, expiring link that lets a veterinarian outside PetCare see a pet's medical summary. Only the
+/// SHA-256 of the token is stored; every view is logged for the owner.
+model PetShareLink {
+  id                  String           @id @default(uuid()) @db.Uuid
+  petId               String           @db.Uuid
+  createdById         String           @db.Uuid
+  tokenHash           String           @unique
+  label               String?
+  includeOwnerContact Boolean          @default(false)
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  accessCount         Int              @default(0)
+  lastAccessedAt      DateTime?
+  createdAt           DateTime         @default(now())
+  pet                 Pet              @relation(fields: [petId], references: [id])
+  accesses            PetShareAccess[]
+
+  @@index([petId, createdAt])
+  @@map("pet_share_links")
+}
+
+model PetShareAccess {
+  id         String       @id @default(uuid()) @db.Uuid
+  linkId     String       @db.Uuid
+  accessedAt DateTime     @default(now())
+  userAgent  String?
+  link       PetShareLink @relation(fields: [linkId], references: [id])
+
+  @@index([linkId, accessedAt])
+  @@map("pet_share_accesses")
+}
+
+enum PreventiveKind {
+  DEWORMING
+  FLEA_TICK
+  HEARTWORM
+  OTHER
+}
+
+/// Recurring preventive care (deworming, flea & tick, heartworm). Each dose given is kept as history; the next due
+/// date is always derived from the latest dose, so recording a dose clears "overdue" and moves the reminders.
+model PreventivePlan {
+  id           String           @id @default(uuid()) @db.Uuid
+  petId        String           @db.Uuid
+  kind         PreventiveKind
+  productName  String
+  intervalDays Int
+  nextDueAt    DateTime?
+  endsOn       DateTime?
+  active       Boolean          @default(true)
+  notes        String?
+  version      Int              @default(1)
+  createdById  String           @db.Uuid
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  pet          Pet              @relation(fields: [petId], references: [id])
+  doses        PreventiveDose[]
+
+  @@index([petId, active])
+  @@map("preventive_plans")
+}
+
+model PreventiveDose {
+  id        String         @id @default(uuid()) @db.Uuid
+  planId    String         @db.Uuid
+  givenAt   DateTime
+  givenById String         @db.Uuid
+  notes     String?
+  createdAt DateTime       @default(now())
+  plan      PreventivePlan @relation(fields: [planId], references: [id])
+
+  @@index([planId, givenAt])
+  @@map("preventive_doses")
 }
 
 model GroomingLog {

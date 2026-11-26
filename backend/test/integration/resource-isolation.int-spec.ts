@@ -168,6 +168,9 @@ describe('Resource isolation sweep (BOLA)', () => {
     ownerIds.conversation = await make('/conversations', A, { clinicId: clinicA.clinicId, subject: 'Victim thread', body: 'Private message' });
     clinicIds.conversation = ownerIds.conversation;
     ownerIds.exportId = await make('/account/export', A, {});
+    ownerIds.planId = await make(`/pets/${petId}/preventive-care`, A, { kind: 'DEWORMING', productName: 'Victim wormer', intervalDays: 90, lastGivenAt: new Date(Date.now() - 86_400_000).toISOString() });
+    ownerIds.doseId = (await prisma.preventiveDose.findFirstOrThrow({ where: { planId: ownerIds.planId } })).id;
+    ownerIds.linkId = await make(`/pets/${petId}/share-links`, A, { label: 'Victim vet' });
     // A pending ownership transfer from A (created last: it does not block the other fixtures).
     // (On a second pet: a pet with upcoming appointments cannot be transferred.)
     const second = await createPet(app, ownerA, 'Victim pet two');

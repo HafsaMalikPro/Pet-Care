@@ -123,6 +123,22 @@ describe('Appointment booking & lifecycle', () => {
     expect(await prisma.outboxEvent.count({ where: { aggregateId: appt.id } })).toBe(5);
   });
 
+  it('a completed visit leaves no reminders behind, and a stale reminder is refused at send time (regression class: reminders for completed care)', async () => {
+    const owner = await registerUser(app);
+    const pet = await createPet(app, owner);
+    const appt = (await book(owner, bookBody(pet.id, await freshSlot())).expect(201)).body.data;
+    const H = clinicHeaders(clinic);
+    await http().post(`/api/v1/clinic/appointments/${appt.id}/confirm`).set(H).expect(200);
+    const before = await prisma.reminder.findMany({ where: { sourceId: appt.id, status: 'SCHEDULED' } });
+    expect(before.length).toBeGreaterThan(0);
+    await http().post(`/api/v1/clinic/appointments/${appt.id}/start`).set(H).expect(200);
+    await http().post(`/api/v1/clinic/appointments/${appt.id}/complete`).set(H).expect(200);
+    expect(await prisma.reminder.count({ where: { sourceId: appt.id, status: 'SCHEDULED' } })).toBe(0);
+    // Even a reminder that escaped cancellation would not be sent: the worker re-checks the appointment first.
+    const { buildReminderMessage } = await import('../../src/workers/reminder-content');
+    expect((await buildReminderMessage(prisma, before[0])).valid).toBe(false);
+  });
+
   it('enforces the state machine and clinic-only actions', async () => {
     const owner = await registerUser(app);
     const pet = await createPet(app, owner);

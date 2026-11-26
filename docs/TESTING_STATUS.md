@@ -1,5 +1,19 @@
 # PetCare: Testing & Quality Status
 
+## Latest results (26 November 2026, competitor round)
+| Check | Result |
+|---|---|
+| Backend type check / lint | 0 errors, 0 warnings |
+| Backend unit | **69 / 69** (adds the transaction-client guard) |
+| Backend integration, owner role | **279 / 279** (32 suites; adds preventive care 9, share links 7, completed-visit reminders 1; the BOLA sweep now has fixtures for plans, doses and share links) |
+| Backend integration, `petcare_app` RLS role | **279 / 279** |
+| Endpoints in the route sweep and API matrix | 336 / 336 |
+| Frontend type check / lint | 0 errors, 0 warnings |
+| Frontend Vitest | **113 / 113** |
+| Frontend production build | ✅ 81 pages |
+| Chrome E2E | Full run: 39 passed, 2 failed, 1 skipped (opt-in live push). Both failures were environmental, not product defects: the realtime test needs `E2E_API_URL` (passes with it), and the dose-time test ran on QA data already consumed by an earlier run (it passes after a QA reset). The new `qa-preventive-share.spec.ts` (2 tests) passes. |
+
+
 ## 0. Current results (26 November 2026, production-readiness pass)
 | Check | Result |
 |---|---|
