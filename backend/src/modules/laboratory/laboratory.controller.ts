@@ -37,7 +37,7 @@ class ValueDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) referenceSource?: string;
   @ApiPropertyOptional({ enum: LabFlag }) @IsOptional() @IsEnum(LabFlag) flag?: LabFlag;
 }
-class ResultDto {
+export class ResultDto {
   @ApiProperty() @IsDateString() resultDate: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) laboratory?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) summary?: string;

@@ -11,7 +11,7 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 ## Summary
 | Routes | Public | In an object-level sweep | With a functional test |
 |---|---|---|---|
-| 337 | 37 | 181 | 337 (100%) |
+| 356 | 38 | 194 | 356 (100%) |
 
 ## Routes
 | Method | Path | Access | Denied (sweeps) | Object-level (BOLA) | Functional test |
@@ -33,6 +33,11 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | POST | `/admin/content/:id/status` | platform: platform:content.manage | 401 · 403 non-admin | — | ✅ |
 | GET | `/admin/doctor-credentials` | platform: platform:doctors.verify | 401 · 403 non-admin | — | ✅ |
 | POST | `/admin/doctor-credentials/:id` | platform: platform:doctors.verify · step-up | 401 · 403 non-admin | — | ✅ |
+| GET | `/admin/drug-interactions` | platform: platform:clinical.review | 401 · 403 non-admin | — | ✅ |
+| POST | `/admin/drug-interactions/:id/review` | platform: platform:clinical.review · step-up | 401 · 403 non-admin | — | ✅ |
+| GET | `/admin/drug-interactions/sources` | platform: platform:catalog.manage | 401 · 403 non-admin | — | ✅ |
+| POST | `/admin/drug-interactions/sources` | platform: platform:catalog.manage · step-up | 401 · 403 non-admin | — | ✅ |
+| POST | `/admin/drug-interactions/sources/:id/active` | platform: platform:catalog.manage · step-up | 401 · 403 non-admin | — | ✅ |
 | GET | `/admin/feature-flags` | platform: platform:settings.manage | 401 · 403 non-admin | — | ✅ |
 | PUT | `/admin/feature-flags/:key` | platform: platform:settings.manage · step-up | 401 · 403 non-admin | — | ✅ |
 | GET | `/admin/plans` | platform: platform:subscriptions.manage | 401 · 403 non-admin | — | ✅ |
@@ -123,6 +128,9 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | PATCH | `/clinic/consultations/treatments/:treatmentId` | clinic: clinic:clinical.write | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | GET | `/clinic/conversations` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | — | ✅ |
 | GET | `/clinic/conversations/:id` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
+| POST | `/clinic/conversations/:id/attachments` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
+| POST | `/clinic/conversations/:id/attachments/:attachmentId/complete` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
+| GET | `/clinic/conversations/:id/attachments/:attachmentId/download` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | POST | `/clinic/conversations/:id/messages` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | POST | `/clinic/conversations/:id/status` | clinic: clinic:messages.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | GET | `/clinic/dashboard` | clinic: any member | 401 · 403 non-member · 403 other clinic · 400 no context | — | ✅ |
@@ -165,6 +173,7 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | GET | `/clinic/patients/:petId/documents` | clinic: clinic:clinical.read | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | POST | `/clinic/patients/:petId/documents` | clinic: clinic:clinical.write or clinic:lab.process | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | POST | `/clinic/patients/:petId/vaccinations` | clinic: clinic:clinical.write | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
+| POST | `/clinic/pets/:petId/interaction-check` | clinic: clinic:prescriptions.write | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | GET | `/clinic/pharmacy/orders` | clinic: clinic:pharmacy.manage | 401 · 403 non-member · 403 other clinic · 400 no context | — | ✅ |
 | POST | `/clinic/pharmacy/orders` | clinic: clinic:pharmacy.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
 | POST | `/clinic/pharmacy/orders/:id/cancel` | clinic: clinic:pharmacy.manage | 401 · 403 non-member · 403 other clinic · 400 no context | ✅ other clinic → 403/404 | ✅ |
@@ -204,6 +213,9 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | GET | `/conversations` | signed-in user | 401 | — | ✅ |
 | POST | `/conversations` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | GET | `/conversations/:id` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/conversations/:id/attachments` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/conversations/:id/attachments/:attachmentId/complete` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| GET | `/conversations/:id/attachments/:attachmentId/download` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/conversations/:id/messages` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | GET | `/conversations/clinics` | signed-in user | 401 | — | ✅ |
 | GET | `/conversations/unread` | signed-in user | 401 | — | ✅ |
@@ -236,6 +248,10 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | GET | `/households/:id/care-calendar` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/households/:id/invitations` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | DELETE | `/households/:id/members/:userId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| PATCH | `/import-suggestions/:suggestionId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/import-suggestions/:suggestionId/confirm` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/import-suggestions/:suggestionId/reject` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| GET | `/imports/:importId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/invitations/accept` | signed-in user | 401 | — | ✅ |
 | GET | `/invitations/preview` | public | — | — | ✅ |
 | GET | `/invoices` | signed-in user | 401 | — | ✅ |
@@ -297,6 +313,8 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | POST | `/pets/:petId/grooming` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/pets/:petId/identifiers` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | DELETE | `/pets/:petId/identifiers/:id` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| GET | `/pets/:petId/imports` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
+| POST | `/pets/:petId/imports` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | POST | `/pets/:petId/insurance` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | DELETE | `/pets/:petId/insurance/:id` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | PATCH | `/pets/:petId/insurance/:id` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
@@ -335,6 +353,7 @@ _Regenerate: `WRITE_API_MATRIX=1 pnpm --filter backend exec jest --selectProject
 | DELETE | `/preventive-doses/:doseId` | signed-in user | 401 | ✅ stranger → 403/404 | ✅ |
 | DELETE | `/push-subscriptions` | signed-in user | 401 | — | ✅ |
 | POST | `/push-subscriptions` | signed-in user | 401 | — | ✅ |
+| POST | `/push/ack` | public | — | — | ✅ |
 | GET | `/push/public-key` | signed-in user | 401 | — | ✅ |
 | GET | `/reference/settings` | public | — | — | ✅ |
 | POST | `/reviews/:id/report` | signed-in user | 401 | excluded: By design: published reviews are public and any signed-in user may report one (operations.int-spec). | ✅ |

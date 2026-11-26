@@ -6,7 +6,7 @@ import type { AuthUser } from '../../common/authz/auth-user';
 import { CurrentUser, ReqMeta, RequestMeta } from '../../common/decorators';
 import { MedicalRecordsService } from './medical-records.service';
 
-class CreateRecordDto {
+export class CreateRecordDto {
   @ApiProperty({ enum: MedicalRecordType }) @IsEnum(MedicalRecordType) recordType: MedicalRecordType;
   @ApiProperty() @IsString() @Length(1, 200) title: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) summary?: string;

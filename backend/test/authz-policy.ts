@@ -15,7 +15,7 @@ export const PUBLIC_ROUTES = [
   'GET /content', 'GET /content/:slug', 'GET /doctors', 'GET /doctors/:doctorId', 'GET /geocode',
   'GET /files/:token', 'PUT /files/:token',
   'GET /foods', 'GET /medications/catalog', 'GET /reference/settings', 'GET /species', 'GET /species/:code/breeds', 'GET /vaccines',
-  'GET /health/live', 'GET /health/ready', 'GET /health/workers',
+  'GET /health/live', 'GET /health/ready', 'GET /health/workers', 'POST /push/ack',
   'GET /invitations/preview', 'GET /pet-transfers/preview', 'GET /shared/:token', 'GET /shared/:token/documents/:documentId',
 ].sort();
 
@@ -27,6 +27,8 @@ export const STEP_UP_REQUIRED = [
   'POST /auth/mfa/setup', 'POST /auth/mfa/disable',
   'POST /admin/users/:id/status', 'POST /admin/users/:id/roles', 'PATCH /admin/plans/:id', 'POST /admin/subscriptions', 'POST /admin/subscriptions/:id/revoke',
   'PUT /admin/settings/:key', 'PUT /admin/feature-flags/:key', 'POST /admin/clinics/:id/verification', 'POST /admin/doctor-credentials/:id',
+  // Licensed drug-interaction data: import, (de)activation and veterinary review.
+  'POST /admin/drug-interactions/sources', 'POST /admin/drug-interactions/sources/:id/active', 'POST /admin/drug-interactions/:id/review',
 ].sort();
 
 /** Routes that address a resource but are not part of the object-level sweep, with the reviewed reason. */

@@ -56,6 +56,13 @@ test('a clinic confirmation reaches the owner as a browser push notification', a
   await expect.poll(async () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => `${n.title} | ${n.body}`)), { timeout: 120_000, intervals: [2_000] })
     .toEqual(expect.arrayContaining([expect.stringMatching(/confirm/i)]));
   console.log('PUSH NOTIFICATIONS', JSON.stringify(await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, data: n.data })))));
+  // 5. The service worker acknowledged it: the push delivery is DELIVERED (not merely accepted by the push service).
+  await expect.poll(async () => {
+    const list = (await (await page.request.get(`${BASE}/api/v1/notifications?pageSize=20`)).json()).data as { title: string; body: string; deliveries?: { channel: string; status: string }[] }[];
+    return list.find((n) => /confirm/i.test(`${n.title} ${n.body}`))?.deliveries?.find((d) => d.channel === 'PUSH')?.status;
+  }, { timeout: 60_000, intervals: [2_000] }).toBe('DELIVERED');
+  await page.goto('/notifications');
+  await expect(page.getByTestId('delivery-status').first()).toContainText('Push: delivered to your device');
   await staff.close();
   await ctx.close();
 });

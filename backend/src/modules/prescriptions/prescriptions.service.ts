@@ -11,6 +11,7 @@ import { AccessService } from '../permissions/access.service';
 import { asDate, petTimezone } from '../pets/pet-utils';
 import { doseTimes, MEDICATION_HORIZON_HOURS } from '../reminders/reminder-rules';
 import { ReminderService } from '../reminders/reminder.service';
+import { DrugInteractionsService } from './drug-interactions.service';
 
 export interface ItemInput {
   medicationId?: string;
@@ -36,6 +37,8 @@ export interface PrescriptionInput {
   prescriberName?: string;
   consultationId?: string;
   doctorId?: string;
+  /** Clinic prescribing: acknowledgement of serious interaction warnings. */
+  interactionAcknowledgement?: { reason: string; interactionIds: string[] };
 }
 
 const RX_INCLUDE = {
@@ -57,6 +60,7 @@ export class PrescriptionsService {
     private readonly reminders: ReminderService,
     private readonly outbox: OutboxService,
     private readonly audit: AuditService,
+    private readonly interactions: DrugInteractionsService,
   ) {}
 
   private validateItems(items: ItemInput[]) {
@@ -101,16 +105,16 @@ export class PrescriptionsService {
     }
   }
 
-  async create(actor: { userId: string; source: DataSource; clinicId?: string; doctorId?: string | null }, petId: string, dto: PrescriptionInput, meta: RequestMeta) {
+  async create(actor: { userId: string; source: DataSource; clinicId?: string; doctorId?: string | null }, petId: string, dto: PrescriptionInput, meta: RequestMeta, interactionCheck?: Prisma.InputJsonValue) {
     this.validateItems(dto.items);
     const tz = await petTimezone(this.prisma, petId);
     if (!isValidTimeZone(tz)) throw Errors.invalid('INVALID_TIMEZONE', 'Owner timezone is invalid');
     const rx = await this.prisma.$transaction(async (tx) => {
       const p = await tx.prescription.create({
-        data: { petId, clinicId: actor.clinicId, doctorId: actor.doctorId ?? null, consultationId: dto.consultationId, prescribedById: actor.userId, prescriberName: dto.prescriberName, source: actor.source, status: 'ACTIVE', notes: dto.notes },
+        data: { petId, clinicId: actor.clinicId, doctorId: actor.doctorId ?? null, consultationId: dto.consultationId, prescribedById: actor.userId, prescriberName: dto.prescriberName, source: actor.source, status: 'ACTIVE', notes: dto.notes, interactionCheck },
       });
       await this.createItems(tx, p.id, petId, dto.items, tz);
-      await tx.medicationChange.create({ data: { prescriptionId: p.id, changeType: 'CREATED', changedById: actor.userId, after: dto as unknown as Prisma.InputJsonValue } });
+      await tx.medicationChange.create({ data: { prescriptionId: p.id, changeType: 'CREATED', changedById: actor.userId, after: { ...dto, interactionAcknowledgement: undefined } as unknown as Prisma.InputJsonValue } });
       if (actor.source === 'CLINIC') await this.outbox.add(tx, { type: 'prescription.created', aggregateType: 'prescription', aggregateId: p.id, payload: { petId, clinicId: actor.clinicId } });
       return p;
     });
@@ -131,7 +135,17 @@ export class PrescriptionsService {
     const doctor = await this.prisma.doctor.findFirst({ where: { id: doctorId, clinicId: ctx.clinicId, isActive: true } });
     if (!doctor) throw Errors.invalid('INVALID_DOCTOR', 'Prescribing doctor not found');
     if (dto.consultationId && !(await this.prisma.consultation.count({ where: { id: dto.consultationId, clinicId: ctx.clinicId, petId } }))) throw Errors.notFound('Consultation');
-    return this.create({ userId: user.id, source: 'CLINIC', clinicId: ctx.clinicId, doctorId }, petId, { ...dto, prescriberName: doctor.displayName }, meta);
+    this.validateItems(dto.items);
+    const check = await this.interactions.enforce(petId, dto.items, dto.interactionAcknowledgement, user.id);
+    const rx = await this.create({ userId: user.id, source: 'CLINIC', clinicId: ctx.clinicId, doctorId }, petId, { ...dto, prescriberName: doctor.displayName }, meta, check.record);
+    if (check.overridden) await this.audit.log({ actorId: user.id, action: 'prescription.interaction_override', entityType: 'prescription', entityId: rx.id, clinicId: ctx.clinicId, metadata: { reason: dto.interactionAcknowledgement?.reason, interactionIds: dto.interactionAcknowledgement?.interactionIds }, meta });
+    return rx;
+  }
+
+  /** Clinic: preview interaction warnings before prescribing (same lookup the create path enforces). */
+  async checkInteractions(ctx: ClinicContext, petId: string, items: { medicationId?: string; medicationName: string; activeIngredient?: string }[]) {
+    await this.access.assertClinicPet(ctx, petId);
+    return this.interactions.check(petId, items);
   }
 
   private async load(id: string) {

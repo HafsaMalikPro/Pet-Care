@@ -7,6 +7,7 @@ import { paginate, skipTake } from '../../common/pagination/pagination';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { TenantContext } from '../../infrastructure/database/tenant-context';
 import { REDIS } from '../../infrastructure/redis/redis.module';
+import { attachmentView, MessageAttachmentsService } from './message-attachments.service';
 import { NotificationService } from '../notifications/notification.service';
 import { REALTIME_CHANNEL } from '../notifications/realtime.gateway';
 import { AccessService } from '../permissions/access.service';
@@ -20,7 +21,7 @@ const SENDER = { id: true, profile: { select: { firstName: true, lastName: true 
  */
 @Injectable()
 export class MessagingService {
-  constructor(private readonly tenant: TenantContext, private readonly prisma: PrismaService, private readonly access: AccessService, private readonly notifications: NotificationService, @Inject(REDIS) private readonly redis: Redis) {}
+  constructor(private readonly tenant: TenantContext, private readonly prisma: PrismaService, private readonly access: AccessService, private readonly notifications: NotificationService, @Inject(REDIS) private readonly redis: Redis, private readonly attachments: MessageAttachmentsService) {}
 
   private async relationship(ownerId: string, clinicId: string) {
     const pets = await this.access.accessiblePetIds(ownerId);
@@ -87,7 +88,7 @@ export class MessagingService {
    * (PENDING and FAILED exist only on the sending device, before the server has stored the message.)
    */
   private async thread(id: string, side: 'owner' | 'clinic') {
-    const c = await this.prisma.conversation.findUniqueOrThrow({ where: { id }, include: { clinic: { select: { id: true, name: true } }, pet: { select: { id: true, name: true, species: { select: { name: true } } } }, members: { select: { userId: true, lastReadAt: true, lastDeliveredAt: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 500, include: { sender: { select: SENDER } } } } });
+    const c = await this.prisma.conversation.findUniqueOrThrow({ where: { id }, include: { clinic: { select: { id: true, name: true } }, pet: { select: { id: true, name: true, species: { select: { name: true } } } }, members: { select: { userId: true, lastReadAt: true, lastDeliveredAt: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 500, include: { sender: { select: SENDER }, attachments: { where: { status: 'AVAILABLE' }, orderBy: { createdAt: 'asc' } } } } } });
     const ownerSent = (m: { senderId: string }) => m.senderId === c.ownerId;
     const counterpart = c.members.filter((x) => (side === 'owner' ? x.userId !== c.ownerId : x.userId === c.ownerId));
     const reached = (at: Date, key: 'lastReadAt' | 'lastDeliveredAt') => counterpart.some((x) => x[key] && x[key]! >= at);
@@ -97,7 +98,7 @@ export class MessagingService {
       messages: c.messages.map((m) => {
         const mine = side === 'owner' ? ownerSent(m) : !ownerSent(m);
         return {
-          id: m.id, body: m.body, createdAt: m.createdAt, fromClinic: !ownerSent(m), clientMessageId: m.clientMessageId,
+          id: m.id, body: m.body, createdAt: m.createdAt, fromClinic: !ownerSent(m), clientMessageId: m.clientMessageId, attachments: m.attachments.map(attachmentView),
           senderName: m.sender.profile ? `${m.sender.profile.firstName} ${m.sender.profile.lastName}` : null,
           status: mine ? (reached(m.createdAt, 'lastReadAt') ? 'READ' : reached(m.createdAt, 'lastDeliveredAt') ? 'DELIVERED' : 'SENT') : null,
         };
@@ -144,22 +145,22 @@ export class MessagingService {
     return this.thread(id, 'clinic');
   }
 
-  async ownerSend(user: AuthUser, id: string, body: string, clientMessageId?: string) {
+  async ownerSend(user: AuthUser, id: string, body: string, clientMessageId?: string, attachmentIds?: string[]) {
     const c = await this.ownerConv(user, id);
     if (c.status === 'CLOSED') throw Errors.conflict('CONVERSATION_CLOSED', 'This conversation was closed by the clinic. Start a new one if you need help.');
-    const { replay } = await this.write(c.id, user.id, body, false, clientMessageId);
+    const { replay } = await this.write(c.id, user.id, body, false, clientMessageId, attachmentIds);
     if (!replay) await this.publish(c.id, c.clinicId, user.id);
     return this.thread(c.id, 'owner');
   }
 
-  async clinicSend(ctx: ClinicContext, user: AuthUser, id: string, body: string, clientMessageId?: string) {
+  async clinicSend(ctx: ClinicContext, user: AuthUser, id: string, body: string, clientMessageId?: string, attachmentIds?: string[]) {
     const c = await this.clinicConv(ctx, id);
-    const { message: msg, replay } = await this.write(c.id, user.id, body, c.status === 'CLOSED', clientMessageId);
+    const { message: msg, replay } = await this.write(c.id, user.id, body, c.status === 'CLOSED', clientMessageId, attachmentIds);
     await this.markRead(c.id, user.id);
     if (!replay) {
       // In-app notification for every message: it is stored even when push or email delivery fails.
       const clinic = await this.prisma.clinic.findUniqueOrThrow({ where: { id: c.clinicId }, select: { name: true } });
-      await this.notifications.notify({ userIds: [c.ownerId], category: 'SYSTEM', title: `New message from ${clinic.name}`, body: body.slice(0, 140), link: `/messages?c=${c.id}`, dedupeKey: `message:${msg.id}` });
+      await this.notifications.notify({ userIds: [c.ownerId], category: 'SYSTEM', title: `New message from ${clinic.name}`, body: body.slice(0, 140) || 'Sent an attachment', link: `/messages?c=${c.id}`, dedupeKey: `message:${msg.id}`, data: { conversationId: c.id, messageId: msg.id } });
       await this.publish(c.id, c.clinicId, c.ownerId);
     }
     return this.thread(c.id, 'clinic');
@@ -170,9 +171,9 @@ export class MessagingService {
    * stored message instead of creating a second one, and no second notification is sent. Reusing an id for
    * different text is refused.
    */
-  private async write(conversationId: string, senderId: string, body: string, reopen = false, clientMessageId?: string): Promise<{ message: { id: string }; replay: boolean }> {
-    const text = body.trim();
-    if (!text) throw Errors.invalid('EMPTY_MESSAGE', 'Message cannot be empty');
+  private async write(conversationId: string, senderId: string, body: string, reopen = false, clientMessageId?: string, attachmentIds?: string[]): Promise<{ message: { id: string }; replay: boolean }> {
+    const text = (body ?? '').trim();
+    if (!text && !attachmentIds?.length) throw Errors.invalid('EMPTY_MESSAGE', 'Write a message or attach a file');
     const existing = async () => {
       const m = clientMessageId ? await this.prisma.message.findUnique({ where: { conversationId_senderId_clientMessageId: { conversationId, senderId, clientMessageId } } }) : null;
       if (m && m.body !== text) throw Errors.conflict('CLIENT_MESSAGE_ID_REUSED', 'This message id was already used for a different message');
@@ -183,6 +184,7 @@ export class MessagingService {
     try {
       const message = await this.prisma.$transaction(async (tx) => {
         const m = await tx.message.create({ data: { conversationId, senderId, body: text, clientMessageId } });
+        await this.attachments.linkToMessage(tx, { conversationId, senderId, messageId: m.id, ids: attachmentIds });
         await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: m.createdAt, ...(reopen ? { status: 'OPEN' } : {}) } });
         return m;
       });

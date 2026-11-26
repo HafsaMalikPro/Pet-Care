@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import Redis from 'ioredis';
 import { REDIS } from '../infrastructure/redis/redis.module';
 import type { Job } from 'bullmq';
+import { pushAckToken } from '../common/utils/push-ack';
 import { PrismaService } from '../infrastructure/database/prisma.service';
 import { emailLayout, EmailService } from '../infrastructure/email/email.service';
 import { PushService } from '../infrastructure/email/push.service';
@@ -29,6 +30,7 @@ export class DeliveryService {
     }
     await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { attempts: { increment: 1 } } });
     const appUrl = process.env.APP_URL ?? 'http://localhost:3000';
+    const apiUrl = (process.env.API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
     let providerRef: string | undefined;
     if (d.channel === 'EMAIL') {
       const url = n.link ? `${appUrl}${n.link}` : appUrl;
@@ -58,7 +60,8 @@ export class DeliveryService {
           continue;
         }
         try {
-          await this.push.send(s, { title: n.title, body: n.body, url: n.link ?? '/' });
+          // The ack descriptor lets the service worker confirm display; acceptance by the push service is not delivery.
+          await this.push.send(s, { title: n.title, body: n.body, url: n.link ?? '/', ack: { url: `${apiUrl}/api/v1/push/ack`, deliveryId: d.id, token: pushAckToken(d.id) } });
           reached++;
           await this.redis.multi().sadd(sentKey, s.id).expire(sentKey, 86_400).exec().catch(() => undefined);
         } catch (e) {
@@ -74,7 +77,8 @@ export class DeliveryService {
         return;
       }
     }
-    await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: 'SENT', sentAt: new Date(), providerRef, lastError: null } });
+    // Push: ACCEPTED by the push service (DELIVERED only after the device acknowledges). Email/SMS: SENT to the provider.
+    await this.prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: d.channel === 'PUSH' ? 'ACCEPTED' : 'SENT', sentAt: new Date(), providerRef, lastError: null } });
   }
 
   /** A channel could not deliver: make sure the notification is at least in the in-app list (never lost). */

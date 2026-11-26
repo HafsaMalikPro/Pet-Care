@@ -46,7 +46,7 @@ function Inner() {
   const list = useQuery({ queryKey: ['conversations'], queryFn: () => api.get<ConversationRow[]>('/conversations') });
   const current = selected ?? list.data?.[0]?.id ?? null;
   const thread = useQuery({ queryKey: ['conversations', current], queryFn: () => api.get<Thread>(`/conversations/${current}`), enabled: Boolean(current) });
-  const send = useMutation({ mutationFn: (v: { body: string; clientMessageId: string }) => api.post<Thread>(`/conversations/${current}/messages`, v), meta: { silent: true }, onSuccess: (t) => { qc.setQueryData(['conversations', current], t); qc.invalidateQueries({ queryKey: ['conversations'], exact: true }); } });
+  const send = useMutation({ mutationFn: (v: { body: string; clientMessageId: string; attachmentIds: string[] }) => api.post<Thread>(`/conversations/${current}/messages`, v), meta: { silent: true }, onSuccess: (t) => { qc.setQueryData(['conversations', current], t); qc.invalidateQueries({ queryKey: ['conversations'], exact: true }); } });
   const select = (id: string) => router.replace(`/messages?c=${id}`);
   return (
     <>
@@ -54,7 +54,7 @@ function Inner() {
       {list.isLoading ? <CardSkeleton rows={4} /> : list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : !list.data?.length ? <EmptyState icon={MessageSquare} title="No conversations yet" description="Ask a clinic about results, medication or follow-ups." /> : (
         <Card className="grid h-[70vh] grid-cols-1 overflow-hidden md:grid-cols-[280px_1fr]">
           <div className="overflow-y-auto border-b md:border-b-0 md:border-r"><ConversationList rows={list.data} selected={current} onSelect={select} side="owner" /></div>
-          <div className="min-h-0">{thread.data ? <><div className="border-b px-3 py-2"><p className="font-medium">{thread.data.subject}</p><p className="text-xs text-muted-foreground">{thread.data.clinic.name}{thread.data.pet ? ` · ${thread.data.pet.name}` : ''}</p></div><div className="h-[calc(100%-52px)]"><ThreadView thread={thread.data} side="owner" onSend={(body, clientMessageId) => send.mutateAsync({ body, clientMessageId })} canSend={thread.data.status === 'OPEN'} closedNote="The clinic closed this conversation. Start a new message if you need more help." /></div></> : <CardSkeleton />}</div>
+          <div className="min-h-0">{thread.data ? <><div className="border-b px-3 py-2"><p className="font-medium">{thread.data.subject}</p><p className="text-xs text-muted-foreground">{thread.data.clinic.name}{thread.data.pet ? ` · ${thread.data.pet.name}` : ''}</p></div><div className="h-[calc(100%-52px)]"><ThreadView thread={thread.data} side="owner" onSend={(body, clientMessageId, attachmentIds) => send.mutateAsync({ body, clientMessageId, attachmentIds })} canSend={thread.data.status === 'OPEN'} closedNote="The clinic closed this conversation. Start a new message if you need more help." /></div></> : <CardSkeleton />}</div>
         </Card>
       )}
       {creating && <NewConversation onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); qc.invalidateQueries({ queryKey: ['conversations'] }); select(id); }} />}

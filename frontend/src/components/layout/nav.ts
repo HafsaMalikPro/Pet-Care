@@ -85,6 +85,7 @@ export const ADMIN_NAV: NavGroup[] = [
   ] },
   { label: 'Platform', items: [
     { href: '/admin/catalogs', label: 'Catalogs', icon: BookOpen },
+    { href: '/admin/drug-interactions', label: 'Drug interactions', icon: Pill },
     { href: '/admin/subscriptions', label: 'Access tiers', icon: Sparkles },
     { href: '/admin/reviews', label: 'Reviews', icon: Star },
     { href: '/admin/content', label: 'Content', icon: FileText },

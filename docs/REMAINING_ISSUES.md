@@ -2,12 +2,31 @@
 
 _26 November 2026. Complements `REMAINING_WORK.md` (infrastructure and launch blockers, B1–B6), which is unchanged except where noted._
 
-## Needs your decision
-| # | Decision | Why |
+## Decisions (26 Nov, resolved)
+| # | Decision | Outcome |
 |---|---|---|
-| D1 | Should "Delivered" also be triggered by push receipt (service-worker acknowledgement)? | Today, Delivered means the other side's app fetched the conversation list or unread count. Push acknowledgements would make it more precise, but add a public acknowledgement endpoint |
-| D2 | Message attachments (photos of symptoms, documents) | Frequently useful; needs storage scope, virus scanning and clinic retention rules |
-| D3 | Livestock species; a drug-interaction data source; AI-assisted import | Carried over from the previous round |
+| D1 | Push "Delivered" from device acknowledgement | **Done.** Push-service acceptance is `ACCEPTED`; only a device ack is `DELIVERED` |
+| D2 | Message attachments | **Done.** Photos and PDFs, verified and scanned (when ClamAV is enabled), private, with expiring links |
+| D3a | Farm animals | **Deferred** (companion pets only) |
+| D3b | Drug-interaction data | **Framework done; ships empty.** Needs a licensed veterinary source (see E2) |
+| D3c | AI-assisted import | **Done.** Owner review is required for every item. Needs an Anthropic key in production (see E1) |
+
+## Needs external credentials, data or infrastructure
+| # | Item | What is needed |
+|---|---|---|
+| E1 | AI import in production | `ANTHROPIC_API_KEY`, and a privacy-notice update: document bytes are sent to Anthropic when an owner starts an import. Extraction quality on real veterinary documents has **not** been evaluated (the tests use a test double of the model) |
+| E2 | Interaction warnings | A licensed veterinary interaction dataset, a contract for it, and at least one veterinarian given the `CLINICAL_REVIEWER` role to review it. Until then the check reports "no interaction data loaded" |
+| E3 | Malware scanning of attachments | ClamAV in production (`MALWARE_SCANNER=clamav`, `CLAMAV_HOST`). Without it, attachments are recorded as `scanStatus: SKIPPED` |
+| E4 | Push delivery acknowledgement in production | `PUSH_ACK_SECRET` (it falls back to the JWT secret) and production VAPID keys. Browsers that don't run the service worker on receipt (e.g. some iOS states) never acknowledge, so those deliveries stay "accepted, not confirmed" |
+| E5 | Attachments on R2/S3 | Verified only on local storage. The live R2 test covers the shared storage code but not this feature |
+
+## Known limitations of the new features
+| # | Item |
+|---|---|
+| N1 | Interaction checks run when a clinic prescribes. They don't run for owner-reported medications or later schedule edits |
+| N2 | Imported medications are history entries (`TREATMENT` records). Owners who want reminders must add the prescription themselves |
+| N3 | HEIC photos can be attached to messages but can't be imported (the model doesn't accept HEIC) |
+| N4 | The admin interaction page imports JSON pasted in a text box. A file import for large licensed datasets (over 5,000 rows) is not built |
 
 ## Known limitations (no decision needed)
 | # | Item | Notes |

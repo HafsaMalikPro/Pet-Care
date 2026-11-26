@@ -4,6 +4,7 @@ import { FileText, History, Plus } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { DocumentsPanel } from '@/components/medical/documents-panel';
+import { RecordImportPanel } from '@/components/medical/record-import-panel';
 import { PetScopeBar } from '@/components/pets/pet-scope-bar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -113,7 +114,7 @@ function RecordsInner() {
       <PetScopeBar scope={scope} />
       {petId && (
         <Tabs defaultValue="records">
-          <TabsList><TabsTrigger value="records">Records</TabsTrigger><TabsTrigger value="documents">Documents</TabsTrigger></TabsList>
+          <TabsList><TabsTrigger value="records">Records</TabsTrigger><TabsTrigger value="documents">Documents</TabsTrigger><TabsTrigger value="import">Import with AI</TabsTrigger></TabsList>
           <TabsContent value="records">
             <div className="mb-3 flex items-center gap-2"><Select className="w-48" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source"><option value="">All sources</option><option value="CLINIC">Clinic-verified</option><option value="OWNER">Owner-entered</option></Select></div>
             {records.isLoading ? <CardSkeleton rows={4} /> : records.isError ? <ErrorState error={records.error} onRetry={() => records.refetch()} /> : !records.data?.length ? (
@@ -129,6 +130,7 @@ function RecordsInner() {
             )}
           </TabsContent>
           <TabsContent value="documents"><DocumentsPanel petId={petId} canUpload={isOwner} /></TabsContent>
+          <TabsContent value="import"><RecordImportPanel petId={petId} isOwner={isOwner} /></TabsContent>
         </Tabs>
       )}
       {adding && petId && <Dialog open onOpenChange={(o) => !o && setAdding(false)}><DialogContent title="Add a medical record" description="Saved as owner-entered."><RecordForm petId={petId} onDone={() => setAdding(false)} /></DialogContent></Dialog>}

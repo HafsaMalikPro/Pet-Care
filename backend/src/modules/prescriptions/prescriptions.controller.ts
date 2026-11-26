@@ -26,6 +26,10 @@ class PrescriptionItemDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) instructions?: string;
   @ApiPropertyOptional({ description: 'Where legally permitted' }) @IsOptional() @IsInt() @Min(0) @Max(12) refillsAllowed?: number;
 }
+class InteractionAckDto {
+  @ApiProperty({ description: 'Why the prescription goes ahead despite the warnings' }) @IsString() @Length(10, 2000) reason: string;
+  @ApiProperty({ type: [String], description: 'Every blocking warning shown' }) @IsArray() @ArrayMaxSize(100) @IsUUID('4', { each: true }) interactionIds: string[];
+}
 export class PrescriptionDto {
   @ApiProperty({ type: [PrescriptionItemDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PrescriptionItemDto) items: PrescriptionItemDto[];
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) notes?: string;
@@ -33,6 +37,7 @@ export class PrescriptionDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() consultationId?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() doctorId?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() petId?: string;
+  @ApiPropertyOptional({ type: InteractionAckDto, description: 'Clinic only: acknowledgement of contraindicated or major interaction warnings' }) @IsOptional() @ValidateNested() @Type(() => InteractionAckDto) interactionAcknowledgement?: InteractionAckDto;
 }
 class UpdatePrescriptionDto extends PrescriptionDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;

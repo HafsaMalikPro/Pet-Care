@@ -18,7 +18,7 @@ const bool = ({ value }: { value: unknown }) => value === true || value === 'tru
 
 class UsersQuery extends PaginationQueryDto { @ApiPropertyOptional({ enum: UserStatus }) @IsOptional() @IsEnum(UserStatus) status?: UserStatus; @ApiPropertyOptional({ enum: RoleCode }) @IsOptional() @IsEnum(RoleCode) role?: RoleCode; }
 class UserStatusDto { @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) @IsIn(['ACTIVE', 'SUSPENDED']) status: 'ACTIVE' | 'SUSPENDED'; @ApiProperty() @IsString() @Length(3, 500) reason: string; }
-class RoleDto { @ApiProperty({ enum: ['SUPER_ADMIN', 'PLATFORM_ADMIN'] }) @IsIn(['SUPER_ADMIN', 'PLATFORM_ADMIN']) role: RoleCode; @ApiProperty() @IsBoolean() grant: boolean; }
+class RoleDto { @ApiProperty({ enum: ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'CLINICAL_REVIEWER'] }) @IsIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'CLINICAL_REVIEWER']) role: RoleCode; @ApiProperty() @IsBoolean() grant: boolean; }
 class RangeQuery { @ApiPropertyOptional() @IsOptional() @IsDateString() from?: string; @ApiPropertyOptional() @IsOptional() @IsDateString() to?: string; }
 class CatalogQuery extends PaginationQueryDto { @ApiPropertyOptional() @IsOptional() @IsString() speciesCode?: string; }
 class CatalogDto {

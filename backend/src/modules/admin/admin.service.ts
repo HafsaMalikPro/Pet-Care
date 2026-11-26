@@ -12,7 +12,7 @@ import { PublicCacheService } from '../../infrastructure/redis/public-cache.serv
 import { CATALOG_NS } from '../species/species.controller';
 import { ALL_QUEUES } from '../../infrastructure/queues/queue-names';
 
-const PLATFORM_ROLES: RoleCode[] = ['SUPER_ADMIN', 'PLATFORM_ADMIN'];
+const PLATFORM_ROLES: RoleCode[] = ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'CLINICAL_REVIEWER'];
 type Page = { page: number; pageSize: number };
 
 /** Platform administration (Part 19). Every mutating action is audit-logged (FR-ADM-01). */

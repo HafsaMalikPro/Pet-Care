@@ -112,7 +112,7 @@ export async function createClinic(app: INestApplication, opts: { verify?: boole
 
 export const clinicHeaders = (c: { admin: TestUser; clinicId: string }, user?: TestUser) => ({ ...auth(user ?? c.admin), 'X-Clinic-Id': c.clinicId });
 
-export async function makePlatformAdmin(prisma: PrismaService, userId: string, code: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' = 'SUPER_ADMIN') {
+export async function makePlatformAdmin(prisma: PrismaService, userId: string, code: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'CLINICAL_REVIEWER' = 'SUPER_ADMIN') {
   const role = await prisma.role.findUniqueOrThrow({ where: { code } });
   await prisma.userRole.create({ data: { userId, roleId: role.id } });
 }

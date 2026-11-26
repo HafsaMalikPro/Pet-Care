@@ -29,6 +29,7 @@ describe('ThreadView delivery states', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
     expect(onSend.mock.calls[1][1]).toBe(onSend.mock.calls[0][1]);
+    expect(onSend.mock.calls[0][2]).toEqual([]); // no attachments
     expect(onSend.mock.calls[0][1]).toMatch(/^[0-9a-f-]{36}$/);
     // The server's thread now contains it: the outgoing bubble disappears and the stored message shows.
     const id = onSend.mock.calls[0][1] as string;

@@ -8,6 +8,7 @@ import { FilesModule } from './files/files.module';
 import { HealthModule } from './health/health.module';
 import { AdminModule } from './admin/admin.module';
 import { AssistantModule } from './assistant/assistant.module';
+import { RecordImportModule } from './record-import/record-import.module';
 import { MessagingModule } from './messaging/messaging.module';
 import { HouseholdsModule } from './households/households.module';
 import { InventoryModule } from './inventory/inventory.module';
@@ -23,4 +24,4 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { VaccinationsModule } from './vaccinations/vaccinations.module';
 
 /** HTTP feature modules (one per business domain). */
-export const FEATURE_MODULES = [AuthModule, FilesModule, HealthModule, NotificationsModule, PetsModule, MedicalRecordsModule, VaccinationsModule, PrescriptionsModule, LifestyleModule, ClinicsModule, AppointmentsModule, ReportsModule, ConsultationsModule, LaboratoryModule, InventoryModule, BillingModule, SubscriptionsModule, ReviewsModule, HouseholdsModule, ExportsModule, MessagingModule, AssistantModule, AdminModule];
+export const FEATURE_MODULES = [AuthModule, FilesModule, HealthModule, NotificationsModule, PetsModule, MedicalRecordsModule, VaccinationsModule, PrescriptionsModule, LifestyleModule, ClinicsModule, AppointmentsModule, ReportsModule, ConsultationsModule, LaboratoryModule, InventoryModule, BillingModule, SubscriptionsModule, ReviewsModule, HouseholdsModule, ExportsModule, MessagingModule, AssistantModule, RecordImportModule, AdminModule];

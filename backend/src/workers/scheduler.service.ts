@@ -6,6 +6,7 @@ import { QueueService } from '../infrastructure/queues/queue.service';
 import { DEFAULT_JOB_OPTIONS, QUEUES, workerConcurrency } from '../infrastructure/queues/queue-names';
 import { MailerService } from '../infrastructure/email/mailer.service';
 import { StorageService } from '../infrastructure/storage/storage.service';
+import { MessageAttachmentsService } from '../modules/messaging/message-attachments.service';
 import { QUARANTINE_PREFIX } from '../modules/medical-documents/document-processing.service';
 import { AssistantService } from '../modules/assistant/assistant.service';
 import { SubscriptionsService } from '../modules/subscriptions/subscriptions.service';
@@ -42,6 +43,7 @@ export class MaintenanceWorker extends WorkerHost implements OnApplicationBootst
     private readonly assistant: AssistantService,
     private readonly mailer: MailerService,
     private readonly storage: StorageService,
+    private readonly attachments: MessageAttachmentsService,
   ) { super(); }
 
   async onApplicationBootstrap() {
@@ -70,7 +72,7 @@ export class MaintenanceWorker extends WorkerHost implements OnApplicationBootst
       case 'purge-email-outbox': return this.mailer.purge();
       // Orphaned uploads (abandoned, or re-sent after processing). Local driver only; S3/R2 use a lifecycle rule on quarantine/.
       case 'purge-upload-quarantine': return this.storage.purgeLocalPrefix(QUARANTINE_PREFIX, 24 * 3600_000);
-      case 'expire-abandoned-uploads': return this.expireAbandonedUploads();
+      case 'expire-abandoned-uploads': return Promise.all([this.expireAbandonedUploads(), this.attachments.expireUnsent()]);
     }
   }
 

@@ -41,4 +41,4 @@ export function useLogout() {
 }
 
 export const hasPlatform = (me: Me | null, perm: string) => Boolean(me?.permissions.includes(perm));
-export const isPlatformAdmin = (me: Me | null) => Boolean(me?.platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN'));
+export const isPlatformAdmin = (me: Me | null) => Boolean(me?.platformRoles.some((r) => r === 'SUPER_ADMIN' || r === 'PLATFORM_ADMIN' || r === 'CLINICAL_REVIEWER'));

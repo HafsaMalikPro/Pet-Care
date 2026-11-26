@@ -24,6 +24,8 @@ enum UserStatus {
 enum RoleCode {
   SUPER_ADMIN
   PLATFORM_ADMIN
+  /// Veterinarian who reviews imported drug-interaction data before it is used.
+  CLINICAL_REVIEWER
   PET_OWNER
   HOUSEHOLD_MEMBER
   VETERINARIAN
@@ -384,9 +386,14 @@ enum NotificationChannel {
 
 enum DeliveryStatus {
   QUEUED
+  /// Email/SMS: accepted by the provider (no delivery receipts configured)
   SENT
   FAILED
   SKIPPED
+  /// Push: accepted by the push service; not yet confirmed by the device
+  ACCEPTED
+  /// Push: the device's service worker confirmed it displayed the notification
+  DELIVERED
 }
 
 enum ReminderSource {
@@ -925,6 +932,7 @@ model Pet {
   groomingLogs        GroomingLog[]
   dentalLogs          DentalLog[]
   preventivePlans     PreventivePlan[]
+  recordImports       RecordImport[]
   shareLinks          PetShareLink[]
   reminders           Reminder[]
   invoices            Invoice[]
@@ -1719,6 +1727,8 @@ model Prescription {
   discontinuedAt    DateTime?
   discontinueReason String?
   notes             String?
+  /// Drug-interaction warnings shown at prescribing, and the prescriber's acknowledgement (clinic prescriptions).
+  interactionCheck  Json?
   version           Int                @default(1)
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
@@ -2139,6 +2149,128 @@ model PetShareAccess {
   @@map("pet_share_accesses")
 }
 
+enum InteractionSeverity {
+  CONTRAINDICATED
+  MAJOR
+  MODERATE
+  MINOR
+}
+
+enum InteractionReview {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
+/// A licensed veterinary drug-interaction dataset. PetCare ships with none; nothing here is generated.
+model DrugInteractionSource {
+  id               String            @id @default(uuid()) @db.Uuid
+  name             String
+  version          String
+  licenceReference String
+  licensee         String
+  effectiveDate    DateTime
+  isActive         Boolean           @default(true)
+  importedById     String            @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  interactions     DrugInteraction[]
+
+  @@unique([name, version])
+  @@map("drug_interaction_sources")
+}
+
+/// One interaction from a source, for a normalized substance pair (substanceA < substanceB). Used only once a
+/// veterinarian other than the importer approves it.
+model DrugInteraction {
+  id                  String                @id @default(uuid()) @db.Uuid
+  sourceId            String                @db.Uuid
+  substanceA          String
+  substanceB          String
+  severity            InteractionSeverity
+  /// Empty = all species, as stated by the source.
+  species             String[]
+  summary             String
+  management          String?
+  citation            String
+  reviewStatus        InteractionReview     @default(PENDING_REVIEW)
+  importedById        String                @db.Uuid
+  reviewedById        String?               @db.Uuid
+  reviewerName        String?
+  reviewerCredentials String?
+  reviewedAt          DateTime?
+  reviewNote          String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  source              DrugInteractionSource @relation(fields: [sourceId], references: [id])
+
+  @@unique([sourceId, substanceA, substanceB])
+  @@index([substanceA, substanceB, reviewStatus])
+  @@map("drug_interactions")
+}
+
+enum ImportStatus {
+  QUEUED
+  PROCESSING
+  READY_FOR_REVIEW
+  FAILED
+}
+
+enum SuggestionKind {
+  VACCINATION
+  MEDICATION
+  ALLERGY
+  CONDITION
+  WEIGHT
+  LAB_RESULT
+  VISIT_NOTE
+}
+
+enum SuggestionStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
+/// AI-assisted extraction from a historical document. Suggestions stay PENDING until the owner confirms each one;
+/// nothing is written to the pet's records by the extraction itself.
+model RecordImport {
+  id            String             @id @default(uuid()) @db.Uuid
+  petId         String             @db.Uuid
+  documentId    String             @db.Uuid
+  requestedById String             @db.Uuid
+  status        ImportStatus       @default(QUEUED)
+  error         String?
+  model         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  completedAt   DateTime?
+  pet           Pet                @relation(fields: [petId], references: [id])
+  suggestions   ImportSuggestion[]
+
+  @@index([petId, createdAt])
+  @@map("record_imports")
+}
+
+model ImportSuggestion {
+  id                String           @id @default(uuid()) @db.Uuid
+  importId          String           @db.Uuid
+  kind              SuggestionKind
+  data              Json
+  sourceExcerpt     String?
+  status            SuggestionStatus @default(PENDING)
+  reviewedById      String?          @db.Uuid
+  reviewedAt        DateTime?
+  createdRecordType String?
+  createdRecordId   String?          @db.Uuid
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  recordImport      RecordImport     @relation(fields: [importId], references: [id])
+
+  @@index([importId])
+  @@map("import_suggestions")
+}
+
 enum PreventiveKind {
   DEWORMING
   FLEA_TICK
@@ -2376,6 +2508,7 @@ model Conversation {
   pet           Pet?                 @relation(fields: [petId], references: [id])
   members       ConversationMember[]
   messages      Message[]
+  attachments   MessageAttachment[]
 
   @@index([clinicId, lastMessageAt])
   @@index([ownerId, lastMessageAt])
@@ -2401,21 +2534,48 @@ model ConversationMember {
 }
 
 model Message {
-  id              String       @id @default(uuid()) @db.Uuid
-  conversationId  String       @db.Uuid
-  senderId        String       @db.Uuid
+  id              String              @id @default(uuid()) @db.Uuid
+  conversationId  String              @db.Uuid
+  senderId        String              @db.Uuid
   body            String
   /// Client-generated id for the send; a retried request with the same id returns the stored message (no duplicates).
-  clientMessageId String?      @db.Uuid
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-  conversation    Conversation @relation(fields: [conversationId], references: [id])
-  sender          User         @relation(fields: [senderId], references: [id])
+  clientMessageId String?             @db.Uuid
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  conversation    Conversation        @relation(fields: [conversationId], references: [id])
+  sender          User                @relation(fields: [senderId], references: [id])
+  attachments     MessageAttachment[]
 
   @@unique([conversationId, senderId, clientMessageId])
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
+}
+
+/// A photo or document attached to a message. Uploaded to quarantine, verified (size, type, SHA-256, malware scan
+/// when enabled), then linked to the message in the same transaction as the send. Downloads use short-lived URLs.
+model MessageAttachment {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @db.Uuid
+  clinicId       String       @db.Uuid
+  messageId      String?      @db.Uuid
+  uploadedById   String       @db.Uuid
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  checksumSha256 String
+  storageKey     String
+  status         UploadStatus @default(PENDING_UPLOAD)
+  scanStatus     ScanStatus   @default(PENDING)
+  rejectReason   String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  message        Message?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, createdAt])
+  @@index([messageId])
+  @@map("message_attachments")
 }
 
 model Notification {
@@ -2467,6 +2627,7 @@ model NotificationDelivery {
   providerRef    String?
   scheduledFor   DateTime            @default(now())
   sentAt         DateTime?
+  deliveredAt    DateTime?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   notification   Notification        @relation(fields: [notificationId], references: [id])

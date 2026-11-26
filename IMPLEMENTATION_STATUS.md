@@ -1,5 +1,19 @@
 # PetCare: Implementation Status
 
+## Approved features (26 November 2026, latest)
+Design and as-built notes: `docs/APPROVED_FEATURES_DESIGN.md` · tests: `docs/TESTING_REPORT.md` · security: `docs/SECURITY_REVIEW.md` · open items: `docs/REMAINING_ISSUES.md`. Nothing was deployed or pushed.
+
+| Feature | Status |
+|---|---|
+| **Accurate push delivery**: provider acceptance is `ACCEPTED`; only a device acknowledgement from the service worker (HMAC-signed, per delivery) is `DELIVERED`; per-channel labels on the notifications page; a message counts as Delivered only on a device ack | **Verified**: integration (both DB roles), unit, and live through Google FCM in Chrome (ack → DELIVERED) |
+| **Message attachments**: photos and PDFs from owners and clinic staff; quarantine → verified final copy (size, type signature, SHA-256, ClamAV when enabled); private storage, 5-minute signed links, audited downloads; RLS; idempotent send; automatic upload retry; unsent uploads expire after 24 h | **Verified**: integration, BOLA sweep, component, Chrome (interrupted upload, byte-identical download). Malware scanning needs ClamAV in production |
+| **Drug-interaction checks**: licensed-source framework (sources, rows, veterinary review by a `CLINICAL_REVIEWER` other than the importer); clinic prescribing blocks contraindicated or major warnings until a reason is given (stored and audited); warnings show source, citation and reviewer; no AI; **ships with no data** | **Verified** with synthetic substances: integration, component, Chrome. Needs a licensed dataset and a veterinarian reviewer |
+| **AI-assisted record import**: owners pick a PDF or photo; Claude extracts only written facts, each with a verbatim excerpt; everything stays **pending** until the owner edits and confirms each item; confirmed items are owner-entered, unverified records with provenance | **Verified** with a test double of the model: integration, unit, component, Chrome (review flow; "not configured" without a key). Needs `ANTHROPIC_API_KEY`; real-document quality not evaluated |
+| Farm animals | **Deferred** (companion pets only) |
+| Database | 4 additive migrations (24 total); no drift |
+| Endpoints | 356 (19 new), all in the route sweep and API matrix |
+
+
 ## Complaint-resolution round (26 November 2026)
 Details: `docs/USER_ISSUES_AND_SOLUTIONS.md` · tests: `docs/TESTING_REPORT.md` · security: `docs/SECURITY_REVIEW.md`.
 

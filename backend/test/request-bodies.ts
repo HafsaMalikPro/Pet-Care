@@ -40,6 +40,7 @@ function valueFor(cls: object, prop: string, rules: Meta[]): unknown {
     if (has('isIn')) return (c('isIn')[0] as unknown[])[0];
     if (has('equals')) return c('equals')[0];
     if (has('isBoolean')) return true;
+    if (has('isObject')) return {};
     if (has('isUUID')) return randomUUID();
     if (has('isEmail')) return `sweep.${Date.now()}.${seq++}@test.petcare.local`;
     if (has('isUrl')) return 'https://example.com/x';

@@ -167,6 +167,20 @@ describe('Resource isolation sweep (BOLA)', () => {
     clinicIds.staff = await make('/clinic/staff', CA, { email: staffUser.email, roles: ['RECEPTIONIST'] });
     ownerIds.conversation = await make('/conversations', A, { clinicId: clinicA.clinicId, subject: 'Victim thread', body: 'Private message' });
     clinicIds.conversation = ownerIds.conversation;
+    const attach = async (base: string, headers: Record<string, string>) => {
+      const init = await call('POST', `${base}/attachments`, headers, { fileName: 'victim.pdf', mimeType: 'application/pdf', sizeBytes: PDF.length, checksumSha256: createHash('sha256').update(PDF).digest('hex') });
+      if (init.status >= 300) throw new Error(`fixture ${base}/attachments → ${init.status} ${JSON.stringify(init.body).slice(0, 400)}`);
+      await http().put(new URL(init.body.data.upload.url).pathname).set('Content-Type', 'application/pdf').send(PDF).expect(200);
+      const id = init.body.data.attachment.id as string;
+      await call('POST', `${base}/attachments/${id}/complete`, headers, {}).expect(200);
+      return id;
+    };
+    ownerIds.attachmentId = await attach(`/conversations/${ownerIds.conversation}`, A);
+    clinicIds.attachmentId = await attach(`/clinic/conversations/${clinicIds.conversation}`, CA);
+    // AI import fixtures are inserted directly: the extractor needs an API key the sweep does not have.
+    const imp = await prisma.recordImport.create({ data: { petId, documentId: ownerIds.documentId, requestedById: ownerA.id, status: 'READY_FOR_REVIEW', suggestions: { create: { kind: 'ALLERGY', data: { allergen: 'Victim allergen' } } } }, include: { suggestions: true } });
+    ownerIds.importId = imp.id;
+    ownerIds.suggestionId = imp.suggestions[0].id;
     ownerIds.exportId = await make('/account/export', A, {});
     ownerIds.planId = await make(`/pets/${petId}/preventive-care`, A, { kind: 'DEWORMING', productName: 'Victim wormer', intervalDays: 90, lastGivenAt: new Date(Date.now() - 86_400_000).toISOString() });
     ownerIds.doseId = (await prisma.preventiveDose.findFirstOrThrow({ where: { planId: ownerIds.planId } })).id;
