@@ -10,7 +10,7 @@ Details: `docs/USER_ISSUES_AND_SOLUTIONS.md` · tests: `docs/TESTING_REPORT.md` 
 | Lab results: compare across visits (aligned tests, highlighted out-of-range values, trend) | **Verified**: unit tests (no Chrome test: one result per seeded pet) |
 | Notifications: nothing created when every channel is off; in-app hidden when off but restored if another channel fails; dead push subscriptions recorded as SKIPPED | **Verified**: integration |
 | Share links: "Vaccination proof only" scope for boarding, groomers and daycare | **Verified**: integration, Chrome |
-| Migrations | 19, all additive this round (4 new), fresh-database apply with no drift |
+| Migrations | 19, all additive (3 new this round), fresh-database apply with no drift |
 | 1,000 concurrent users | Measured on the shared laptop: 0.01% errors, 0 cross-user leaks, p95 3.9 s (`docs/LOAD_TEST_RESULTS.md`). Production capacity needs staging hardware |
 
 

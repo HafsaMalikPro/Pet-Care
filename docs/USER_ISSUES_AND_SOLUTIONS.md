@@ -106,7 +106,7 @@ _26 November 2026. Each issue: (1) complaint and source · (2) root cause or lik
 1. **Complaint:** 11pets V-01 to V-04 ("Most of the data was not migrated."), V-02 ("they want my money to access more than one of my animals").
 2. **Root cause (competitor):** a destructive data migration in a new version, and records gated behind payment.
 3. **Strategy:**
-   - All 4 migrations this round are additive (new tables and columns with defaults), checked with `prisma migrate diff`.
+   - All 3 migrations this round (and the 2 from the previous round) are additive (new tables and columns with defaults), checked with `prisma migrate diff`.
    - Records are never gated by plan; archived pets keep everything; exports are available on every plan.
 4. **Files:** the migrations listed above.
 5. **Tests:** schema drift check after each migration ("No difference detected"); the full suite as both DB roles.
