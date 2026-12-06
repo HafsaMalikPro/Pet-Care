@@ -2,7 +2,7 @@ import { expect, request, test, type Page } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import { createHash, randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
-import { apiLogin, BASE, signInUi } from './helpers';
+import { API, apiLogin, BASE, signInUi } from './helpers';
 
 /**
  * Approved features, through the UI against the real API (QA environment): message attachments (with an interrupted
@@ -27,7 +27,7 @@ async function signIn(page: Page, email: string) {
   await signInUi(page, email, qa!.password);
 }
 async function staffApi(email: string) {
-  const ctx = await request.newContext({ baseURL: BASE });
+  const ctx = await request.newContext({ baseURL: API });
   const token = (await (await apiLogin(ctx, '/api/v1/auth/login', { email, password: qa!.password })).json()).data.accessToken as string;
   return { ctx, H: { Authorization: `Bearer ${token}`, 'X-Clinic-Id': qa!.clinics.riverside } };
 }

@@ -1,0 +1,27 @@
+# Production rehearsal infrastructure (local only, never deployed). The API, worker and web app run on the host from
+# their production builds with NODE_ENV=production; this file provides what production needs around them:
+#   TLS reverse proxy (Caddy, local CA): https://app.petcare.localhost, https://api.petcare.localhost, https://s3.petcare.localhost
+#   S3-compatible object storage (SeaweedFS), SMTP (Mailpit), virus scanning (ClamAV).
+# Start with ./rehearsal.sh up (generates secrets into ./.env, which is gitignored).
+name: petcare-rehearsal
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    ports: ["443:443"]
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy_data:/data]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    healthcheck: { test: ["CMD", "test", "-f", "/data/caddy/pki/authorities/local/root.crt"], interval: 2s, retries: 30 }
+  s3:
+    image: chrislusf/seaweedfs:3.80
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=1024", "-volume.max=0"]
+    volumes: [s3data:/data, ./.secrets/s3.json:/etc/seaweedfs/s3.json:ro]
+  mailpit:
+    image: axllent/mailpit:v1.24
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+  clamav:
+    image: clamav/clamav-debian:1.4
+    ports: ["127.0.0.1:3310:3310"]
+    volumes: [clamdb:/var/lib/clamav]
+
+volumes: { caddy_data: {}, s3data: {}, clamdb: {} }

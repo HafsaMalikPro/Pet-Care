@@ -1,0 +1,24 @@
+{
+	local_certs
+	skip_install_trust
+}
+
+# Web app (Next.js production server on the host)
+app.petcare.localhost {
+	reverse_proxy host.docker.internal:3100
+}
+
+# API (NestJS production build on the host); WebSocket upgrades pass through.
+api.petcare.localhost {
+	reverse_proxy host.docker.internal:4100 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+# S3-compatible storage. The Host header is preserved, so presigned signatures (signed for this host) verify.
+s3.petcare.localhost {
+	request_body {
+		max_size 64MB
+	}
+	reverse_proxy s3:8333
+}

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { BASE, DEMO_PASSWORD, signInUi } from './helpers';
+import { API, BASE, DEMO_PASSWORD, signInUi } from './helpers';
 
 /**
  * CRUD workflows and browser-level security checks, driven through the UI against the real API (QA environment).
@@ -21,7 +21,7 @@ async function signIn(page: Page, email: string, password = qa!.password) {
 const shot = (page: Page, name: string) => page.screenshot({ path: join(SHOTS, `${name}.jpeg`), type: 'jpeg', quality: 60, fullPage: true });
 async function api<T>(page: Page, method: 'get' | 'post' | 'delete', path: string, data?: unknown, clinic?: string): Promise<{ status: number; data: T }> {
   const csrf = (await page.context().cookies()).find((c) => c.name === 'pc_csrf')?.value ?? '';
-  const r = await page.request[method](`${BASE}/api/v1${path}`, { data, headers: { 'X-CSRF-Token': csrf, ...(clinic ? { 'X-Clinic-Id': clinic } : {}) } });
+  const r = await page.request[method](`${API}/api/v1${path}`, { data, headers: { 'X-CSRF-Token': csrf, ...(clinic ? { 'X-Clinic-Id': clinic } : {}) } });
   return { status: r.status(), data: (await r.json().catch(() => ({}))).data as T };
 }
 
@@ -176,7 +176,7 @@ test.describe('owner workflows', () => {
 test.describe('security in the browser', () => {
   test('cookie-authenticated writes without the CSRF header are refused', async ({ page }) => {
     await signIn(page, 'qa.zoe@qa.petcare.test');
-    const r = await page.request.post(`${BASE}/api/v1/pets`, { data: { name: 'No CSRF', speciesCode: 'DOG' } });
+    const r = await page.request.post(`${API}/api/v1/pets`, { data: { name: 'No CSRF', speciesCode: 'DOG' } });
     expect(r.status()).toBe(403);
     expect((await r.json()).error.code).toBe('CSRF_TOKEN_INVALID');
   });
@@ -190,7 +190,7 @@ test.describe('security in the browser', () => {
     await page.getByRole('button', { name: /Zoë|account|profile/i }).first().click();
     await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
     await page.waitForURL(/\/(login)?(\?|$)/);
-    expect((await page.request.get(`${BASE}/api/v1/auth/me`)).status()).toBe(401);
+    expect((await page.request.get(`${API}/api/v1/auth/me`)).status()).toBe(401);
     await page.goto('/dashboard');
     await expect(page).toHaveURL(/\/login/);
   });
@@ -220,7 +220,7 @@ test.describe('clinic workflows', () => {
     const av = await api<{ days: { slots: { startAt: string }[] }[] }>(page, 'get', `/clinics/${qa!.clinics.riverside}/availability?branchId=${clinic.data.branches[0].id}&serviceId=${clinic.data.services[0].id}&from=${day}&days=5`);
     const startAt = av.data.days.flatMap((d) => d.slots)[Math.floor(Math.random() * 8)].startAt;
     const csrf = (await page.context().cookies()).find((c) => c.name === 'pc_csrf')?.value ?? '';
-    const booked = await page.request.post(`${BASE}/api/v1/appointments`, { headers: { 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID() }, data: { petId: qa!.pets.max, clinicId: qa!.clinics.riverside, branchId: clinic.data.branches[0].id, serviceId: clinic.data.services[0].id, startAt, reason: 'Booster check' } });
+    const booked = await page.request.post(`${API}/api/v1/appointments`, { headers: { 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID() }, data: { petId: qa!.pets.max, clinicId: qa!.clinics.riverside, branchId: clinic.data.branches[0].id, serviceId: clinic.data.services[0].id, startAt, reason: 'Booster check' } });
     expect(booked.status(), await booked.text()).toBe(201);
     const target = (await booked.json()).data as { id: string };
     await signIn(page, 'qa.tom@qa.petcare.test');
@@ -296,11 +296,11 @@ test.describe('platform administration workflows', () => {
     const slug = `qa-autumn-walks-${Date.now().toString(36)}`;
     const created = await api<{ id: string }>(page, 'post', '/admin/content', { type: 'BLOG', slug, title: 'Autumn walks: what to watch for', excerpt: 'Conkers, acorns and fungi: autumn hazards for dogs.', body: 'Autumn brings new smells and new hazards. Conkers and acorns are toxic to dogs, and some fungi are dangerous.' });
     expect(created.status).toBe(201);
-    expect((await page.request.get(`${BASE}/api/v1/content/${slug}`)).status()).toBe(404);
+    expect((await page.request.get(`${API}/api/v1/content/${slug}`)).status()).toBe(404);
     await page.goto('/admin/content');
     await page.getByRole('row').filter({ hasText: 'Autumn walks: what to watch for' }).first().click();
     await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
-    await expect.poll(async () => (await page.request.get(`${BASE}/api/v1/content/${slug}`)).status()).toBe(200);
+    await expect.poll(async () => (await page.request.get(`${API}/api/v1/content/${slug}`)).status()).toBe(200);
     await page.goto(`/blog/${slug}`);
     await expect(page.getByRole('heading', { name: 'Autumn walks: what to watch for' })).toBeVisible();
     await shot(page, 'blog-article');

@@ -70,6 +70,7 @@ Build: `pnpm install --frozen-lockfile && pnpm --filter backend exec prisma gene
 | `SMTP_URL` | `smtps://user:pass@smtp.provider:465` |
 | `EMAIL_FROM` | `PetCare <no-reply@<domain>>` |
 | `SEED_DEMO` | `false` |
+| `PUSH_ACK_SECRET` | 32+ random characters (signs device acknowledgements of push notifications; falls back to `JWT_ACCESS_SECRET`) |
 
 The API **fails at start-up** with a clear message if any of these production rules is broken (`backend/src/config/env.validation.ts`): development secrets, non-SMTP email, missing `SMTP_URL`, non-S3 storage, missing `S3_BUCKET`, insecure cookies, non-https or wildcard origins, non-https `APP_URL`/`API_URL`, a `COOKIE_DOMAIN` that does not cover the web and API hosts, a missing `MFA_ENCRYPTION_KEY`, a short `DATA_ENCRYPTION_KEY`, or an unset `TRUST_PROXY`.
 
@@ -78,7 +79,8 @@ The API **fails at start-up** with a clear message if any of these production ru
 |---|---|---|
 | Browser push | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Push settings are hidden; in-app and email still work |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL=https://api.<domain>/api/v1/auth/google/callback` | The Google button is hidden |
-| AI care assistant | `ANTHROPIC_API_KEY`, `AI_MODEL` | The assistant shows as unavailable |
+| AI care assistant and AI-assisted record import | `ANTHROPIC_API_KEY`, `AI_MODEL` | Both show as unavailable (import answers 503). Record import sends the chosen document to Anthropic: update the privacy notice first |
+| Drug-interaction warnings | A licensed dataset imported in Admin → Drug interactions, and a veterinarian granted the `CLINICAL_REVIEWER` role (Admin → Users) to review it | Prescribing shows “no interaction data loaded” |
 | Virus scanning | `MALWARE_SCANNER=clamav`, `CLAMAV_HOST`, `CLAMAV_PORT` | Uploads are type- and signature-checked but not virus-scanned (recorded as SKIPPED) |
 | SMS | `SMS_DRIVER=twilio`, `TWILIO_*` | SMS channel unavailable |
 | Geocoding | `GEOCODER`, `GOOGLE_MAPS_API_KEY` | Nominatim (respect its usage policy) or none |
@@ -106,6 +108,9 @@ API and worker as separate services with automatic restart (systemd `Restart=alw
    `NEXT_PUBLIC_*` values are inlined at build time: redeploy after changing them.
 3. Add the custom domain `app.<domain>`. Do not hand out the `*.vercel.app` URL: sign-in cannot work there (see section 1).
 4. Preview deployments: either point them at a staging API on the same parent domain, or treat them as build checks only.
+
+## Rehearsal of this configuration on one machine
+`deploy/rehearsal/` runs the API, worker and web app from their production builds with `NODE_ENV=production`, behind TLS. Results are in `docs/PRODUCTION_REHEARSAL.md`; the README in that folder shows how to run it.
 
 ## 6. Verification after each deployment
 Run from outside the network:

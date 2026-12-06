@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { BASE, DEMO_PASSWORD, signInUi } from './helpers';
+import { API, BASE, DEMO_PASSWORD, signInUi } from './helpers';
 
 /**
  * Real-browser tour of every page for every role, on realistic QA data (backend/scripts/qa-seed.ts).
@@ -52,7 +52,7 @@ async function signIn(page: Page, email: string, password = qa!.password) {
   await signInUi(page, email, password);
 }
 async function json<T>(page: Page, path: string, clinic?: string): Promise<T> {
-  const r = await page.request.get(`${BASE}/api/v1${path}`, { headers: clinic ? { 'X-Clinic-Id': clinic } : {} });
+  const r = await page.request.get(`${API}/api/v1${path}`, { headers: clinic ? { 'X-Clinic-Id': clinic } : {} });
   expect(r.ok(), `${path} → ${r.status()}`).toBeTruthy();
   return (await r.json()).data as T;
 }

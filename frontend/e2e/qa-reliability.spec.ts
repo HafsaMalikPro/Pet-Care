@@ -1,6 +1,6 @@
 import { expect, request, test, type Page } from '@playwright/test';
 import { readFileSync } from 'fs';
-import { BASE, signInUi } from './helpers';
+import { API, BASE, signInUi } from './helpers';
 
 /**
  * Reliability under failure, through the UI against the real API (QA environment): messages survive a dropped
@@ -35,7 +35,7 @@ test('a message sent while offline is kept, goes out automatically once online, 
   await expect(page.getByTestId('message-status').last()).toContainText('Sent');
 
   // The clinic opens the conversation (real API, staff account).
-  const staff = await request.newContext({ baseURL: BASE });
+  const staff = await request.newContext({ baseURL: API });
   const login = await staff.post('/api/v1/auth/login', { data: { email: 'qa.tom@qa.petcare.test', password: qa!.password } });
   const token = (await login.json()).data.accessToken as string;
   const H = { Authorization: `Bearer ${token}`, 'X-Clinic-Id': qa!.clinics.riverside };
@@ -97,7 +97,7 @@ test('lab results from different visits line up for comparison, with out-of-rang
   const lab = `Home lab ${tag}`;
   for (const [d, a, c] of [['2026-05-01', '60', '1.2'], ['2026-10-01', '130', '1.4']] as const) {
     const token = await csrf();
-    const r = await page.request.post(`${BASE}/api/v1/pets/${qa!.pets.milo}/lab-results`, { headers: { 'X-CSRF-Token': token }, data: { resultDate: d, laboratory: lab, values: [{ analyte: `ALT ${tag}`, value: a, unit: 'U/L', referenceLow: 10, referenceHigh: 100 }, { analyte: `Creatinine ${tag}`, value: c, unit: 'mg/dL', referenceLow: 0.5, referenceHigh: 1.8 }] } });
+    const r = await page.request.post(`${API}/api/v1/pets/${qa!.pets.milo}/lab-results`, { headers: { 'X-CSRF-Token': token }, data: { resultDate: d, laboratory: lab, values: [{ analyte: `ALT ${tag}`, value: a, unit: 'U/L', referenceLow: 10, referenceHigh: 100 }, { analyte: `Creatinine ${tag}`, value: c, unit: 'mg/dL', referenceLow: 0.5, referenceHigh: 1.8 }] } });
     expect(r.status(), await r.text()).toBe(201);
   }
   await page.goto(`/laboratory?pet=${qa!.pets.milo}`);

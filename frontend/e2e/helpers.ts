@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, request } from '@playwright/test';
+import { createHmac } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
@@ -9,8 +10,43 @@ export const API = process.env.E2E_API_URL ?? BASE;
 export const DEMO_PASSWORD = process.env.DEMO_PASSWORD ?? 'DemoPassword123';
 export const uniqueEmail = () => `e2e.${Date.now()}.${Math.random().toString(36).slice(2, 7)}@test.petcare.local`;
 
-/** Reads the newest email to `to` written by the API's "log" email driver (development/CI only). */
+/**
+ * Platform admins must use two-factor authentication in production (ADMIN_MFA_REQUIRED). For production-mode runs
+ * the seeder enrols the demo admin and records the TOTP secret; pass it as E2E_ADMIN_TOTP_SECRET.
+ */
+export const ADMIN_TOTP_SECRET = process.env.E2E_ADMIN_TOTP_SECRET ?? '';
+let lastTotpStep = 0;
+/** A TOTP code from a 30-second step not used before (the server rejects a reused step). */
+export async function freshTotp(secretB32: string): Promise<string> {
+  let step = Math.floor(Date.now() / 30_000);
+  if (step <= lastTotpStep) { await new Promise((r) => setTimeout(r, (lastTotpStep + 1) * 30_000 - Date.now() + 250)); step = lastTotpStep + 1; }
+  lastTotpStep = step;
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0, value = 0; const bytes: number[] = [];
+  for (const ch of secretB32.replace(/=+$/, '').toUpperCase()) { value = (value << 5) | B32.indexOf(ch); bits += 5; if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 0xff); bits -= 8; } }
+  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(step));
+  const h = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
+  const o = h[h.length - 1] & 0xf;
+  return ((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+}
+
+/** Production-like stacks send real email over SMTP; E2E_MAILPIT_URL reads it from Mailpit's API. */
+async function mailpitEmail(base: string, to: string, subject: RegExp, until: number) {
+  while (Date.now() < until) {
+    const list = (await (await fetch(`${base}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}&limit=20`)).json()) as { messages: { ID: string; Subject: string }[] };
+    const hit = (list.messages ?? []).find((m) => subject.test(m.Subject));
+    if (hit) {
+      const m = (await (await fetch(`${base}/api/v1/message/${hit.ID}`)).json()) as { Subject: string; Text: string };
+      return { to, subject: m.Subject, text: m.Text };
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`No email to ${to} matching ${subject} in Mailpit`);
+}
+
+/** Reads the newest email to `to`: from Mailpit (E2E_MAILPIT_URL) or the API's "log" email driver (development/CI). */
 export async function waitForEmail(to: string, subject: RegExp, timeoutMs = 30_000) {
+  if (process.env.E2E_MAILPIT_URL) return mailpitEmail(process.env.E2E_MAILPIT_URL, to, subject, Date.now() + timeoutMs);
   const dir = join(homedir(), '.petcare', 'mail');
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
@@ -87,8 +123,14 @@ export async function signInUi(page: import('@playwright/test').Page, email: str
     const outcome = await Promise.race([
       page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 }).then(() => 'ok' as const),
       page.getByText(/Too many requests/i).waitFor({ timeout: 30_000 }).then(() => 'throttled' as const),
+      page.getByLabel('Authentication code').waitFor({ timeout: 30_000 }).then(() => 'mfa' as const),
     ]);
     if (outcome === 'ok') return;
+    if (outcome === 'mfa') {
+      if (!ADMIN_TOTP_SECRET) throw new Error(`${email} requires two-factor authentication: set E2E_ADMIN_TOTP_SECRET`);
+      await page.getByLabel('Authentication code').fill(await freshTotp(ADMIN_TOTP_SECRET));
+      continue;
+    }
     await page.waitForTimeout(61_000);
   }
   throw new Error('sign-in stayed rate limited');

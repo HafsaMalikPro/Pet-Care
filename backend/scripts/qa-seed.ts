@@ -7,7 +7,7 @@
  * from ~/.petcare/mail) and the demo seed (admin@demo.petcare.local for content and clinic verification).
  * Honours rate limits (waits for Retry-After) instead of loosening them.
  */
-import { createHash, randomUUID } from 'crypto';
+import { createHash, createHmac, randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
@@ -16,7 +16,7 @@ const API = (process.env.QA_API ?? 'http://localhost:4000').replace(/\/+$/, '') 
 const OUT = process.env.QA_OUT ?? join(process.cwd(), 'qa-accounts.json');
 const PASSWORD = process.env.QA_PASSWORD ?? 'Harbour-Lantern-57';
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD ?? 'DemoPassword123';
-if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(API + '/')) throw new Error(`QA seed only runs against localhost (got ${API})`);
+if (!/^https?:\/\/(localhost|127\.0\.0\.1|[a-z0-9-]+(\.[a-z0-9-]+)*\.localhost)(:\d+)?\//.test(API + '/')) throw new Error(`QA seed only runs against localhost or *.localhost (got ${API})`);
 
 type Json = Record<string, unknown>;
 interface Session { email: string; token: string; id: string; name: string }
@@ -47,7 +47,23 @@ async function call<T = Json>(method: string, path: string, opts: { token?: stri
   throw new Error(`${method} ${path}: still rate limited`);
 }
 
+/** Production-like stacks send real email over SMTP: read it from Mailpit's API (QA_MAILPIT_URL, e.g. http://localhost:8025). */
+async function mailpitToken(base: string, email: string, since: number, subject = /verify/i): Promise<string> {
+  for (let i = 0; i < 60; i++) {
+    const list = (await (await fetch(`${base}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}&limit=20`)).json()) as { messages: { ID: string; Subject: string; Created: string }[] };
+    for (const m of list.messages ?? []) {
+      if (!subject.test(m.Subject) || Date.parse(m.Created) < since - 5000) continue;
+      const msg = (await (await fetch(`${base}/api/v1/message/${m.ID}`)).json()) as { Text: string };
+      const t = /token=([^\s&]+)/.exec(msg.Text);
+      if (t) return decodeURIComponent(t[1]);
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`no ${subject} email for ${email} in Mailpit`);
+}
+
 async function verificationToken(email: string, since: number): Promise<string> {
+  if (process.env.QA_MAILPIT_URL) return mailpitToken(process.env.QA_MAILPIT_URL, email, since);
   const dir = join(homedir(), '.petcare', 'mail');
   for (let i = 0; i < 60; i++) {
     const files = (await fs.readdir(dir).catch(() => [] as string[])).sort().reverse().slice(0, 300).filter((n) => Number(n.split('-')[0]) >= since);
@@ -70,8 +86,41 @@ async function user(firstName: string, lastName: string, key: string, timezone =
   const login = await call<{ accessToken: string; user: { id: string } }>('POST', '/auth/login', { body: { email, password: PASSWORD } });
   return { email, token: login.accessToken, id: login.user.id, name: `${firstName} ${lastName}` };
 }
+// ── Platform-admin MFA (production requires it: ADMIN_MFA_REQUIRED) ──
+let adminTotpSecret: string | null = process.env.QA_ADMIN_TOTP_SECRET ?? null;
+let lastTotpStep = 0;
+function totpCode(secretB32: string, step: number): string {
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0, value = 0; const bytes: number[] = [];
+  for (const ch of secretB32.replace(/=+$/, '').toUpperCase()) { value = (value << 5) | B32.indexOf(ch); bits += 5; if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 0xff); bits -= 8; } }
+  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(step));
+  const h = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
+  const o = h[h.length - 1] & 0xf;
+  return ((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+}
+/** A code from a time step not used yet (the server rejects a reused step). */
+async function freshTotp(secret: string): Promise<string> {
+  let step = Math.floor(Date.now() / 30_000);
+  if (step <= lastTotpStep) { await new Promise((r) => setTimeout(r, (lastTotpStep + 1) * 30_000 - Date.now() + 250)); step = lastTotpStep + 1; }
+  lastTotpStep = step;
+  return totpCode(secret, step);
+}
+async function adminStepUp(admin: Session) {
+  await call('POST', '/auth/step-up', { token: admin.token, body: { password: DEMO_PASSWORD, ...(adminTotpSecret ? { mfaCode: await freshTotp(adminTotpSecret) } : {}) } });
+}
+/** Enrols the demo admin in TOTP through the API when the deployment requires admin MFA. */
+async function ensureAdminMfa(admin: Session) {
+  const probe = await call<{ error?: { code: string } }>('GET', '/admin/analytics', { token: admin.token, expect: [200, 403] });
+  if (probe?.error?.code !== 'ADMIN_MFA_REQUIRED') return;
+  log('enrolling the demo admin in two-factor authentication (required in production)');
+  await adminStepUp(admin);
+  const setup = await call<{ secret: string }>('POST', '/auth/mfa/setup', { token: admin.token, body: {} });
+  adminTotpSecret = setup.secret;
+  await call('POST', '/auth/mfa/enable', { token: admin.token, body: { code: await freshTotp(setup.secret) } });
+}
 async function demo(email: string): Promise<Session> {
-  const login = await call<{ accessToken: string; user: { id: string } }>('POST', '/auth/login', { body: { email, password: DEMO_PASSWORD } });
+  const body = { email, password: DEMO_PASSWORD, ...(adminTotpSecret && email.startsWith('admin@') ? { mfaCode: await freshTotp(adminTotpSecret) } : {}) };
+  const login = await call<{ accessToken: string; user: { id: string } }>('POST', '/auth/login', { body });
   return { email, token: login.accessToken, id: login.user.id, name: email };
 }
 
@@ -86,6 +135,7 @@ async function upload(initPath: string, completePath: (id: string) => string, me
 
 async function main() {
   const admin = await demo('admin@demo.petcare.local');
+  await ensureAdminMfa(admin);
   const accounts: Json[] = [];
   const remember = (s: Session, role: string, notes = '') => accounts.push({ name: s.name, email: s.email, password: PASSWORD, role, notes });
 
@@ -125,7 +175,7 @@ async function main() {
     await call('PUT', `/clinic/doctors/${doctorId}/schedule`, { ...H, body: { rows: Array.from({ length: 6 }, (_, i) => ({ branchId, dayOfWeek: i + 1, startTime: '08:30', endTime: '18:30', slotMinutes: 30 })) } });
     await upload('/clinic/verification/documents', (id) => `/clinic/verification/documents/${id}/versions/1/complete`, { title: 'Practice registration certificate' }, owner, c.id);
     await call('POST', '/clinic/verification/submit', { ...H, body: {} });
-    await call('POST', '/auth/step-up', { token: admin.token, body: { password: DEMO_PASSWORD } });
+    await adminStepUp(admin);
     await call('POST', `/admin/clinics/${c.id}/verification`, { token: admin.token, body: { action: 'START_REVIEW', notes: 'Documents received' }, expect: [200, 409] });
     await call('POST', `/admin/clinics/${c.id}/verification`, { token: admin.token, body: { action: 'APPROVE', notes: 'Registration checked against the RCVS register' } });
     return { id: c.id, branchId, services: svc, doctorId, H };
@@ -221,6 +271,7 @@ async function main() {
   const invitedAt = Date.now();
   await call('POST', `/households/${hh.id}/invitations`, { ...A, body: { email: liam.email, role: 'PET_SITTER', petIds: [bella.id, max.id], permissions: ['VIEW_PET_PROFILE', 'EDIT_CARE_LOGS', 'VIEW_MEDICAL_RECORDS'], accessExpiresAt: daysAgo(-14).toISOString() } });
   const inviteMail = async () => {
+    if (process.env.QA_MAILPIT_URL) return mailpitToken(process.env.QA_MAILPIT_URL, liam.email, invitedAt, /shared pet care|invit/i);
     const dir = join(homedir(), '.petcare', 'mail');
     for (let i = 0; i < 60; i++) { // sent by the worker through the outbox: poll
       for (const f of (await fs.readdir(dir)).sort().reverse().slice(0, 100).filter((n) => Number(n.split('-')[0]) >= invitedAt)) { const m = JSON.parse(await fs.readFile(join(dir, f), 'utf8')); if (m.to === liam.email && /shared pet care|invit/i.test(m.subject) && /token=/.test(m.text)) return decodeURIComponent(/token=([^\s&]+)/.exec(m.text)![1]); }
@@ -304,7 +355,7 @@ async function main() {
   await call('POST', `/conversations/${conv.id}/messages`, { token: rahul.token, body: { body: 'Great, thank you!' } });
   for (const [o, subject, category, body] of [[sofia, 'Invoice shows the wrong pet name', 'BILLING', 'My invoice from Riverside lists “Cocoa” instead of Coco.'], [daniel, 'How do I export my rabbit’s records?', 'MEDICAL_RECORDS', 'I am moving house and need Thumper’s full history for the new vet.'], [hannah, 'Cannot find my clinic', 'CLINIC', 'My clinic in Leeds is not listed yet. Can they join?']] as const) await call('POST', '/support/tickets', { token: o.token, body: { subject, category, body } });
 
-  await fs.writeFile(OUT, JSON.stringify({ createdAt: new Date().toISOString(), password: PASSWORD, accounts, demoAccounts: ['admin@demo.petcare.local', 'vet@demo.petcare.local', 'reception@demo.petcare.local', 'owner@demo.petcare.local'], clinics: { riverside: riverside.id, northern: northern.id }, pets: { bella: bella.id, max: max.id, luna: luna.id, milo: milo.id, rocky: rocky.id, coco: coco.id, thumper: thumper.id, biscuit: biscuit.id } }, null, 2));
+  await fs.writeFile(OUT, JSON.stringify({ createdAt: new Date().toISOString(), password: PASSWORD, accounts, ...(adminTotpSecret ? { adminTotpSecret } : {}), demoAccounts: ['admin@demo.petcare.local', 'vet@demo.petcare.local', 'reception@demo.petcare.local', 'owner@demo.petcare.local'], clinics: { riverside: riverside.id, northern: northern.id }, pets: { bella: bella.id, max: max.id, luna: luna.id, milo: milo.id, rocky: rocky.id, coco: coco.id, thumper: thumper.id, biscuit: biscuit.id } }, null, 2));
   log(`done: ${accounts.length} accounts, written to ${OUT}`);
 }
 

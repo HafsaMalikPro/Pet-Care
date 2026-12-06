@@ -31,3 +31,7 @@ loadtest/tokens-heavy.json
 loadtest/auth-users.json
 loadtest/*.csv
 loadtest/summary-*.json
+
+# Production rehearsal: generated secrets and local CA
+deploy/rehearsal/.secrets/
+deploy/rehearsal/logs/
