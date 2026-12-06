@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModuleBuilder } from '@nestjs/testing';
-import { promises as fs } from 'fs';
+import { appendFileSync, promises as fs } from 'fs';
 import { join } from 'path';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -11,9 +11,23 @@ import { setupApp } from '../src/setup-app';
 export async function createTestApp(configure: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b): Promise<{ app: INestApplication; prisma: PrismaService }> {
   const moduleRef = await configure(Test.createTestingModule({ imports: [AppModule] })).compile();
   const app = moduleRef.createNestApplication({ bodyParser: false });
+  traceRequests(app);
   setupApp(app);
   await app.init();
   return { app, prisma: app.get(PrismaService) };
+}
+
+/**
+ * Opt-in execution trace for docs/API_TEST_REPORT.md: with API_TRACE_FILE set, every request handled by a test app
+ * appends "METHOD<TAB>route pattern<TAB>status". Does nothing otherwise.
+ */
+function traceRequests(app: INestApplication) {
+  const file = process.env.API_TRACE_FILE;
+  if (!file) return;
+  app.use((req: { method: string; route?: { path?: string }; originalUrl: string }, res: { statusCode: number; on(e: string, f: () => void): void }, next: () => void) => {
+    res.on('finish', () => appendFileSync(file, `${req.method}\t${req.route?.path ?? `UNMATCHED ${req.originalUrl.split('?')[0]}`}\t${res.statusCode}\n`));
+    next();
+  });
 }
 
 let counter = 0;
@@ -29,10 +43,13 @@ export interface TestUser {
 export async function registerUser(app: INestApplication, opts: { verified?: boolean; prefix?: string } = {}): Promise<TestUser> {
   const email = uniqueEmail(opts.prefix);
   const password = 'Sup3rSecretPass';
-  const res = await request(app.getHttpServer()).post('/api/v1/auth/register').send({ email, password, firstName: 'Test', lastName: 'User', timezone: 'Europe/London', acceptTerms: true }).expect(201);
-  const user = { id: res.body.data.user.id, email, token: res.body.data.accessToken, password };
-  if (opts.verified !== false) await app.get(PrismaService).user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
-  return user;
+  await request(app.getHttpServer()).post('/api/v1/auth/register').send({ email, password, firstName: 'Test', lastName: 'User', timezone: 'Europe/London', acceptTerms: true }).expect(202);
+  const prisma = app.get(PrismaService);
+  const { id } = await prisma.user.findUniqueOrThrow({ where: { email }, select: { id: true } });
+  if (opts.verified !== false) await prisma.user.update({ where: { id }, data: { emailVerifiedAt: new Date() } });
+  // Registration creates no session (no enumeration); sign in like a real user.
+  const login = await request(app.getHttpServer()).post('/api/v1/auth/login').send({ email, password }).expect(200);
+  return { id, email, token: login.body.data.accessToken, password };
 }
 
 export const auth = (u: { token: string }) => ({ Authorization: `Bearer ${u.token}` });
@@ -95,7 +112,7 @@ export async function createClinic(app: INestApplication, opts: { verify?: boole
 
 export const clinicHeaders = (c: { admin: TestUser; clinicId: string }, user?: TestUser) => ({ ...auth(user ?? c.admin), 'X-Clinic-Id': c.clinicId });
 
-export async function makePlatformAdmin(prisma: PrismaService, userId: string, code: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' = 'SUPER_ADMIN') {
+export async function makePlatformAdmin(prisma: PrismaService, userId: string, code: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'CLINICAL_REVIEWER' = 'SUPER_ADMIN') {
   const role = await prisma.role.findUniqueOrThrow({ where: { code } });
   await prisma.userRole.create({ data: { userId, roleId: role.id } });
 }

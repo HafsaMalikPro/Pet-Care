@@ -20,7 +20,21 @@ function cookieValue(header: string | undefined, name: string) {
  * Socket.IO real-time channel: live notifications, appointment/calendar updates and messages.
  * Events published by any process (API or worker) on Redis are fanned out to user and clinic rooms.
  */
-@WebSocketGateway({ path: '/socket.io', cors: { origin: (process.env.CORS_ORIGINS ?? process.env.APP_URL ?? 'http://localhost:3000').split(','), credentials: true } })
+const allowedOrigins = () => (process.env.CORS_ORIGINS ?? process.env.APP_URL ?? 'http://localhost:3000').split(',').map((s) => s.trim()).filter(Boolean);
+/**
+ * Handshake origin check (SEC-11). Socket.IO's `cors` option only shapes browser CORS for the polling transport;
+ * WebSocket upgrades are not subject to CORS, so a page on another (or sibling) origin could otherwise open a socket.
+ * Browsers always send Origin; native clients send none and must still present a ticket or token.
+ */
+export function originAllowed(origin: string | undefined): boolean {
+  return !origin || allowedOrigins().includes(origin);
+}
+/** Concurrent sockets per user on one instance (tabs and devices); beyond this, new connections are refused. */
+export const MAX_SOCKETS_PER_USER = Number(process.env.REALTIME_MAX_SOCKETS_PER_USER ?? 20);
+/** Cookie authentication for sockets: development convenience only. Production uses tickets (or tokens) only. */
+const cookieAuthAllowed = () => (process.env.REALTIME_COOKIE_AUTH ? process.env.REALTIME_COOKIE_AUTH === 'true' : process.env.NODE_ENV !== 'production');
+
+@WebSocketGateway({ path: '/socket.io', cors: { origin: (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => cb(null, originAllowed(origin)), credentials: true }, allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin)) })
 export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnModuleDestroy {
   @WebSocketServer() server: Server;
   private readonly logger = new Logger(RealtimeGateway.name);
@@ -58,6 +72,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
       const claims = await this.identify(client);
       const session = await this.prisma.userSession.findUnique({ where: { id: claims.sid }, select: { revokedAt: true, expiresAt: true, userId: true, user: { select: { status: true } } } });
       if (!session || session.revokedAt || session.expiresAt < new Date() || session.userId !== claims.sub || session.user.status !== 'ACTIVE') throw new Error('revoked');
+      const existing = await this.server.in(`user:${claims.sub}`).local.fetchSockets();
+      if (existing.length >= MAX_SOCKETS_PER_USER) throw new Error('too many connections');
       client.data = { userId: claims.sub, sessionId: claims.sid };
       await client.join(`user:${claims.sub}`);
       const memberships = await this.prisma.clinicMember.findMany({ where: { userId: claims.sub, status: 'ACTIVE', clinic: { closedAt: null } }, select: { clinicId: true } });
@@ -79,7 +95,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
       const t = JSON.parse(raw) as { userId: string; sessionId: string };
       return { sub: t.userId, sid: t.sessionId };
     }
-    const token = (client.handshake.auth?.token as string | undefined) ?? cookieValue(client.handshake.headers.cookie, 'pc_at');
+    const token = (client.handshake.auth?.token as string | undefined) ?? (cookieAuthAllowed() ? cookieValue(client.handshake.headers.cookie, 'pc_at') : undefined);
     if (!token) throw new Error('no credentials');
     return this.jwt.verifyAsync<{ sub: string; sid: string }>(token, { secret: this.config.getOrThrow('auth.accessSecret'), algorithms: ['HS256'], issuer: 'petcare-api', audience: 'petcare-web' });
   }
@@ -96,10 +112,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
     if (!tracked.length) return 0;
     const sessionIds = [...new Set(tracked.map((s) => s.data.sessionId as string))];
     const userIds = [...new Set(tracked.map((s) => s.data.userId as string))];
-    const [sessions, memberships] = await Promise.all([
-      this.prisma.userSession.findMany({ where: { id: { in: sessionIds } }, select: { id: true, revokedAt: true, expiresAt: true, user: { select: { status: true } } } }),
-      this.prisma.clinicMember.findMany({ where: { userId: { in: userIds }, status: 'ACTIVE', clinic: { closedAt: null } }, select: { userId: true, clinicId: true } }),
-    ]);
+    // Batched lookups (PERF-12): bounded IN lists however many sockets this instance holds.
+    const chunks = <T>(xs: T[], n = 1000) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+    const sessions = (await Promise.all(chunks(sessionIds).map((ids) => this.prisma.userSession.findMany({ where: { id: { in: ids } }, select: { id: true, revokedAt: true, expiresAt: true, user: { select: { status: true } } } })))).flat();
+    const memberships = (await Promise.all(chunks(userIds).map((ids) => this.prisma.clinicMember.findMany({ where: { userId: { in: ids }, status: 'ACTIVE', clinic: { closedAt: null } }, select: { userId: true, clinicId: true } })))).flat();
     const live = new Set(sessions.filter((x) => !x.revokedAt && x.expiresAt > new Date() && x.user.status === 'ACTIVE').map((x) => x.id));
     let dropped = 0;
     for (const sock of tracked) {

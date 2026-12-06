@@ -9,7 +9,7 @@ import { PET_PERMISSIONS } from '../../common/authz/permissions';
 import { HouseholdsService } from './households.service';
 import { PetTransfersService } from './pet-transfers.service';
 
-class NameDto { @ApiProperty() @IsString() @Length(1, 80) name: string; }
+class HouseholdNameDto { @ApiProperty() @IsString() @Length(1, 80) name: string; }
 class InviteDto {
   @ApiProperty() @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value)) @IsEmail() email: string;
   @ApiProperty({ enum: ['PET_OWNER', 'HOUSEHOLD_MEMBER', 'CAREGIVER', 'GROOMER', 'PET_SITTER'] }) @IsIn(['PET_OWNER', 'HOUSEHOLD_MEMBER', 'CAREGIVER', 'GROOMER', 'PET_SITTER']) role: RoleCode;
@@ -17,7 +17,7 @@ class InviteDto {
   @ApiPropertyOptional({ enum: PET_PERMISSIONS, isArray: true }) @IsOptional() @IsArray() @IsIn([...PET_PERMISSIONS], { each: true }) permissions?: string[];
   @ApiPropertyOptional({ description: 'Time-limited access (e.g. a pet sitter for a holiday)' }) @IsOptional() @IsDateString() accessExpiresAt?: string;
 }
-class TokenDto { @ApiProperty() @IsString() @Length(10, 200) token: string; }
+class InvitationTokenDto { @ApiProperty() @IsString() @Length(10, 200) token: string; }
 class GrantDto {
   @ApiProperty({ enum: PET_PERMISSIONS, isArray: true, description: 'Empty revokes access' }) @IsArray() @IsIn([...PET_PERMISSIONS], { each: true }) permissions: string[];
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_o, v) => v !== null) @IsDateString() expiresAt?: string | null;
@@ -41,12 +41,12 @@ const UUID = new ParseUUIDPipe();
 class HouseholdsController {
   constructor(private readonly svc: HouseholdsService) {}
   @Get('households') mine(@CurrentUser() u: AuthUser) { return this.svc.mine(u); }
-  @Post('households') create(@CurrentUser() u: AuthUser, @Body() d: NameDto) { return this.svc.create(u, d.name); }
-  @Patch('households/:id') rename(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Body() d: NameDto) { return this.svc.rename(u, id, d.name); }
+  @Post('households') create(@CurrentUser() u: AuthUser, @Body() d: HouseholdNameDto) { return this.svc.create(u, d.name); }
+  @Patch('households/:id') rename(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Body() d: HouseholdNameDto) { return this.svc.rename(u, id, d.name); }
   @SensitiveThrottle() @Post('households/:id/invitations') invite(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Body() d: InviteDto, @ReqMeta() m: RequestMeta) { return this.svc.invite(u, id, d, m); }
   @Delete('household-invitations/:id') revokeInvite(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string) { return this.svc.declineOrRevoke(u, id); }
   @Public() @Get('invitations/preview') preview(@Query('token') token: string) { return this.svc.preview(token ?? ''); }
-  @Post('invitations/accept') @HttpCode(200) accept(@CurrentUser() u: AuthUser, @Body() d: TokenDto, @ReqMeta() m: RequestMeta) { return this.svc.accept(u, d.token, m); }
+  @Post('invitations/accept') @HttpCode(200) accept(@CurrentUser() u: AuthUser, @Body() d: InvitationTokenDto, @ReqMeta() m: RequestMeta) { return this.svc.accept(u, d.token, m); }
   @Delete('households/:id/members/:userId') remove(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Param('userId', UUID) userId: string, @ReqMeta() m: RequestMeta) { return this.svc.removeMember(u, id, userId, m); }
   @Put('pets/:petId/access/:userId') grant(@CurrentUser() u: AuthUser, @Param('petId', UUID) p: string, @Param('userId', UUID) userId: string, @Body() d: GrantDto, @ReqMeta() m: RequestMeta) { return this.svc.setGrant(u, p, userId, d, m); }
   @Get('pets/:petId/care-assignments') assignments(@CurrentUser() u: AuthUser, @Param('petId', UUID) p: string) { return this.svc.assignments(u, p); }

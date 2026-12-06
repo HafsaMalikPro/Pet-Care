@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Throttle } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
 import type { AuthUser, ClinicContext } from '../../common/authz/auth-user';
 import { Clinic, ClinicPermissions, CurrentUser, Public, ReqMeta, RequestMeta, SensitiveThrottle } from '../../common/decorators';
@@ -10,7 +11,7 @@ import { PaginationQueryDto } from '../../common/pagination/pagination';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { GeocodingService } from '../../infrastructure/maps/geocoding.service';
 import { StorageService } from '../../infrastructure/storage/storage.service';
-import { DocumentProcessingService } from '../medical-documents/document-processing.service';
+import { DocumentProcessingService, QUARANTINE_PREFIX } from '../medical-documents/document-processing.service';
 import { CompleteUploadDto, FileMetaDto } from '../medical-documents/documents.controller';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { ClinicAdminService } from './clinic-admin.service';
@@ -18,6 +19,10 @@ import { ClinicDirectoryService } from './clinic-directory.service';
 import { BranchDto, ClinicSettingsDto, CredentialDto, DoctorDto, HolidayDto, LeaveDto, NameDto, OpeningHoursDto, RegisterClinicDto, ScheduleDto, ServiceDto, StaffDto, UpdateBranchDto, UpdateClinicDto, UpdateDoctorDto, UpdateServiceDto, UpdateStaffDto } from './clinic.dto';
 
 const bool = ({ value }: { value: unknown }) => value === true || value === 'true';
+class GeocodeQueryDto {
+  @ApiPropertyOptional({ maxLength: 120 }) @IsOptional() @IsString() @MaxLength(120) q?: string;
+}
+
 class DirectoryQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() country?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() city?: string;
@@ -97,10 +102,11 @@ export class ClinicsPublicController {
     return this.directory.doctor(id);
   }
 
-  @Public() @Get('geocode')
-  geocode(@Query('q') q?: string) {
-    if (!q || q.length < 2) return [];
-    return this.geocoding.search(q, 5);
+  // Anonymous, and backed by an external provider: tight per-IP limit plus provider pacing and caching (SEC-07).
+  @Public() @Throttle({ default: { limit: process.env.NODE_ENV === 'test' ? 10_000 : 20, ttl: 60_000 } }) @Get('geocode')
+  geocode(@Query() dto: GeocodeQueryDto) {
+    if (!dto.q || dto.q.trim().length < 2) return [];
+    return this.geocoding.search(dto.q, 5);
   }
 }
 
@@ -132,7 +138,7 @@ export class ClinicManagementController {
   async verificationDoc(@CurrentUser() u: AuthUser, @Clinic() ctx: ClinicContext, @Body() dto: ClinicDocDto) {
     if (!['application/pdf', 'image/png', 'image/jpeg'].includes(dto.mimeType)) throw Errors.invalid('INVALID_FILE_TYPE', 'Upload a PDF, PNG or JPEG');
     const id = randomUUID();
-    const key = `clinics/${ctx.clinicId}/verification/${id}`;
+    const key = `${QUARANTINE_PREFIX}/clinics/${ctx.clinicId}/verification/${id}`; // snapshotted on completion (SEC-01)
     await this.prisma.medicalDocument.create({ data: { id, clinicId: ctx.clinicId, uploadedById: u.id, category: 'CLINIC_DOCUMENT', title: dto.title, source: 'CLINIC', verificationStatus: 'DRAFT', versions: { create: { version: 1, storageKey: key, fileName: dto.fileName, mimeType: dto.mimeType, sizeBytes: dto.sizeBytes, checksumSha256: dto.checksumSha256.toLowerCase(), uploadedById: u.id } } } });
     return { document: { id }, version: 1, upload: await this.storage.createUpload(key, dto.mimeType, dto.sizeBytes) };
   }

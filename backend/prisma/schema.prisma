@@ -24,6 +24,8 @@ enum UserStatus {
 enum RoleCode {
   SUPER_ADMIN
   PLATFORM_ADMIN
+  /// Veterinarian who reviews imported drug-interaction data before it is used.
+  CLINICAL_REVIEWER
   PET_OWNER
   HOUSEHOLD_MEMBER
   VETERINARIAN
@@ -319,13 +321,11 @@ enum CareTaskType {
   OTHER
 }
 
+// Invoices are documents only: PetCare does not process or record payments.
 enum InvoiceStatus {
   DRAFT
   ISSUED
-  PARTIALLY_PAID
-  PAID
   VOID
-  REFUNDED
 }
 
 enum InvoiceItemType {
@@ -334,29 +334,6 @@ enum InvoiceItemType {
   MEDICATION
   LABORATORY
   OTHER
-}
-
-enum PaymentMethod {
-  CARD_ONLINE
-  CARD_TERMINAL
-  CASH
-  BANK_TRANSFER
-  OTHER
-}
-
-enum PaymentStatus {
-  PENDING
-  SUCCEEDED
-  FAILED
-  CANCELLED
-  REFUNDED
-  PARTIALLY_REFUNDED
-}
-
-enum RefundStatus {
-  PENDING
-  SUCCEEDED
-  FAILED
 }
 
 enum InventoryCategory {
@@ -392,7 +369,6 @@ enum NotificationCategory {
   MEDICATION
   LABORATORY
   PRESCRIPTION
-  PAYMENT
   CAREGIVER
   FOLLOW_UP
   CARE
@@ -410,9 +386,14 @@ enum NotificationChannel {
 
 enum DeliveryStatus {
   QUEUED
+  /// Email/SMS: accepted by the provider (no delivery receipts configured)
   SENT
   FAILED
   SKIPPED
+  /// Push: accepted by the push service; not yet confirmed by the device
+  ACCEPTED
+  /// Push: the device's service worker confirmed it displayed the notification
+  DELIVERED
 }
 
 enum ReminderSource {
@@ -423,6 +404,7 @@ enum ReminderSource {
   GROOMING
   DENTAL
   FEEDING
+  PREVENTIVE
 }
 
 enum ReminderStatus {
@@ -437,10 +419,9 @@ enum PlanAudience {
   CLINIC
 }
 
+// Admin-assigned access tiers only; there is no billing lifecycle.
 enum SubscriptionStatus {
-  TRIALING
   ACTIVE
-  PAST_DUE
   CANCELLED
   EXPIRED
 }
@@ -627,14 +608,16 @@ model OAuthAccount {
 }
 
 model EmailVerification {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @db.Uuid
-  tokenHash String    @unique
-  expiresAt DateTime
-  usedAt    DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  user      User      @relation(fields: [userId], references: [id])
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @db.Uuid
+  tokenHash           String    @unique
+  expiresAt           DateTime
+  usedAt              DateTime?
+  /// Re-registration of an unverified address: the credentials verification will apply (argon2id hash).
+  pendingPasswordHash String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  user                User      @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@map("email_verifications")
@@ -948,6 +931,9 @@ model Pet {
   activityLogs        ActivityLog[]
   groomingLogs        GroomingLog[]
   dentalLogs          DentalLog[]
+  preventivePlans     PreventivePlan[]
+  recordImports       RecordImport[]
+  shareLinks          PetShareLink[]
   reminders           Reminder[]
   invoices            Invoice[]
   careAssignments     CareAssignment[]
@@ -1741,6 +1727,8 @@ model Prescription {
   discontinuedAt    DateTime?
   discontinueReason String?
   notes             String?
+  /// Drug-interaction warnings shown at prescribing, and the prescriber's acknowledgement (clinic prescriptions).
+  interactionCheck  Json?
   version           Int                @default(1)
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
@@ -2123,6 +2111,209 @@ model ActivityLog {
   @@map("activity_logs")
 }
 
+/// Read-only, expiring link that lets a veterinarian outside PetCare see a pet's medical summary. Only the
+/// SHA-256 of the token is stored; every view is logged for the owner.
+model PetShareLink {
+  id                  String           @id @default(uuid()) @db.Uuid
+  petId               String           @db.Uuid
+  createdById         String           @db.Uuid
+  tokenHash           String           @unique
+  label               String?
+  includeOwnerContact Boolean          @default(false)
+  /// SUMMARY: medical summary for a vet · VACCINATIONS: vaccination proof only (boarding, groomers, daycare)
+  scope               String           @default("SUMMARY")
+  /// Medical summary links only: the vet may open the pet's available documents and images (short-lived signed URLs).
+  includeDocuments    Boolean          @default(false)
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  accessCount         Int              @default(0)
+  lastAccessedAt      DateTime?
+  createdAt           DateTime         @default(now())
+  pet                 Pet              @relation(fields: [petId], references: [id])
+  accesses            PetShareAccess[]
+
+  @@index([petId, createdAt])
+  @@map("pet_share_links")
+}
+
+model PetShareAccess {
+  id         String       @id @default(uuid()) @db.Uuid
+  linkId     String       @db.Uuid
+  accessedAt DateTime     @default(now())
+  userAgent  String?
+  /// Set when the access opened a document rather than the summary.
+  documentId String?      @db.Uuid
+  link       PetShareLink @relation(fields: [linkId], references: [id])
+
+  @@index([linkId, accessedAt])
+  @@map("pet_share_accesses")
+}
+
+enum InteractionSeverity {
+  CONTRAINDICATED
+  MAJOR
+  MODERATE
+  MINOR
+}
+
+enum InteractionReview {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
+/// A licensed veterinary drug-interaction dataset. PetCare ships with none; nothing here is generated.
+model DrugInteractionSource {
+  id               String            @id @default(uuid()) @db.Uuid
+  name             String
+  version          String
+  licenceReference String
+  licensee         String
+  effectiveDate    DateTime
+  isActive         Boolean           @default(true)
+  importedById     String            @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  interactions     DrugInteraction[]
+
+  @@unique([name, version])
+  @@map("drug_interaction_sources")
+}
+
+/// One interaction from a source, for a normalized substance pair (substanceA < substanceB). Used only once a
+/// veterinarian other than the importer approves it.
+model DrugInteraction {
+  id                  String                @id @default(uuid()) @db.Uuid
+  sourceId            String                @db.Uuid
+  substanceA          String
+  substanceB          String
+  severity            InteractionSeverity
+  /// Empty = all species, as stated by the source.
+  species             String[]
+  summary             String
+  management          String?
+  citation            String
+  reviewStatus        InteractionReview     @default(PENDING_REVIEW)
+  importedById        String                @db.Uuid
+  reviewedById        String?               @db.Uuid
+  reviewerName        String?
+  reviewerCredentials String?
+  reviewedAt          DateTime?
+  reviewNote          String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  source              DrugInteractionSource @relation(fields: [sourceId], references: [id])
+
+  @@unique([sourceId, substanceA, substanceB])
+  @@index([substanceA, substanceB, reviewStatus])
+  @@map("drug_interactions")
+}
+
+enum ImportStatus {
+  QUEUED
+  PROCESSING
+  READY_FOR_REVIEW
+  FAILED
+}
+
+enum SuggestionKind {
+  VACCINATION
+  MEDICATION
+  ALLERGY
+  CONDITION
+  WEIGHT
+  LAB_RESULT
+  VISIT_NOTE
+}
+
+enum SuggestionStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
+/// AI-assisted extraction from a historical document. Suggestions stay PENDING until the owner confirms each one;
+/// nothing is written to the pet's records by the extraction itself.
+model RecordImport {
+  id            String             @id @default(uuid()) @db.Uuid
+  petId         String             @db.Uuid
+  documentId    String             @db.Uuid
+  requestedById String             @db.Uuid
+  status        ImportStatus       @default(QUEUED)
+  error         String?
+  model         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  completedAt   DateTime?
+  pet           Pet                @relation(fields: [petId], references: [id])
+  suggestions   ImportSuggestion[]
+
+  @@index([petId, createdAt])
+  @@map("record_imports")
+}
+
+model ImportSuggestion {
+  id                String           @id @default(uuid()) @db.Uuid
+  importId          String           @db.Uuid
+  kind              SuggestionKind
+  data              Json
+  sourceExcerpt     String?
+  status            SuggestionStatus @default(PENDING)
+  reviewedById      String?          @db.Uuid
+  reviewedAt        DateTime?
+  createdRecordType String?
+  createdRecordId   String?          @db.Uuid
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  recordImport      RecordImport     @relation(fields: [importId], references: [id])
+
+  @@index([importId])
+  @@map("import_suggestions")
+}
+
+enum PreventiveKind {
+  DEWORMING
+  FLEA_TICK
+  HEARTWORM
+  OTHER
+}
+
+/// Recurring preventive care (deworming, flea & tick, heartworm). Each dose given is kept as history; the next due
+/// date is always derived from the latest dose, so recording a dose clears "overdue" and moves the reminders.
+model PreventivePlan {
+  id           String           @id @default(uuid()) @db.Uuid
+  petId        String           @db.Uuid
+  kind         PreventiveKind
+  productName  String
+  intervalDays Int
+  nextDueAt    DateTime?
+  endsOn       DateTime?
+  active       Boolean          @default(true)
+  notes        String?
+  version      Int              @default(1)
+  createdById  String           @db.Uuid
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  pet          Pet              @relation(fields: [petId], references: [id])
+  doses        PreventiveDose[]
+
+  @@index([petId, active])
+  @@map("preventive_plans")
+}
+
+model PreventiveDose {
+  id        String         @id @default(uuid()) @db.Uuid
+  planId    String         @db.Uuid
+  givenAt   DateTime
+  givenById String         @db.Uuid
+  notes     String?
+  createdAt DateTime       @default(now())
+  plan      PreventivePlan @relation(fields: [planId], references: [id])
+
+  @@index([planId, givenAt])
+  @@map("preventive_doses")
+}
+
 model GroomingLog {
   id          String       @id @default(uuid()) @db.Uuid
   petId       String       @db.Uuid
@@ -2173,8 +2364,6 @@ model Invoice {
   discountTotal  Decimal       @default(0) @db.Decimal(12, 2)
   taxTotal       Decimal       @default(0) @db.Decimal(12, 2)
   total          Decimal       @default(0) @db.Decimal(12, 2)
-  amountPaid     Decimal       @default(0) @db.Decimal(12, 2)
-  amountRefunded Decimal       @default(0) @db.Decimal(12, 2)
   notes          String?
   issuedAt       DateTime?
   dueAt          DateTime?
@@ -2186,10 +2375,10 @@ model Invoice {
   appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
   consultation   Consultation? @relation(fields: [consultationId], references: [id])
   items          InvoiceItem[]
-  payments       Payment[]
 
   @@unique([clinicId, number])
   @@index([clinicId, status])
+  @@index([clinicId, createdAt(sort: Desc)])
   @@index([ownerId])
   @@index([appointmentId])
   @@index([consultationId])
@@ -2214,62 +2403,6 @@ model InvoiceItem {
 
   @@index([invoiceId])
   @@map("invoice_items")
-}
-
-model Payment {
-  id             String               @id @default(uuid()) @db.Uuid
-  invoiceId      String               @db.Uuid
-  clinicId       String               @db.Uuid
-  amount         Decimal              @db.Decimal(12, 2)
-  currency       String
-  method         PaymentMethod
-  provider       String?
-  providerRef    String?
-  status         PaymentStatus        @default(PENDING)
-  paidAt         DateTime?
-  recordedById   String?              @db.Uuid
-  idempotencyKey String?              @unique
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
-  invoice        Invoice              @relation(fields: [invoiceId], references: [id])
-  refunds        Refund[]
-  transactions   PaymentTransaction[]
-
-  @@index([invoiceId])
-  @@index([provider, providerRef])
-  @@map("payments")
-}
-
-model Refund {
-  id          String       @id @default(uuid()) @db.Uuid
-  paymentId   String       @db.Uuid
-  amount      Decimal      @db.Decimal(12, 2)
-  reason      String
-  status      RefundStatus @default(PENDING)
-  providerRef String?
-  createdById String       @db.Uuid
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  payment     Payment      @relation(fields: [paymentId], references: [id])
-
-  @@map("refunds")
-}
-
-model PaymentTransaction {
-  id          String   @id @default(uuid()) @db.Uuid
-  paymentId   String?  @db.Uuid
-  provider    String
-  type        String
-  providerRef String?
-  amount      Decimal? @db.Decimal(12, 2)
-  status      String
-  raw         Json?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  payment     Payment? @relation(fields: [paymentId], references: [id])
-
-  @@index([provider, providerRef])
-  @@map("payment_transactions")
 }
 
 model InventoryItem {
@@ -2375,6 +2508,7 @@ model Conversation {
   pet           Pet?                 @relation(fields: [petId], references: [id])
   members       ConversationMember[]
   messages      Message[]
+  attachments   MessageAttachment[]
 
   @@index([clinicId, lastMessageAt])
   @@index([ownerId, lastMessageAt])
@@ -2383,14 +2517,16 @@ model Conversation {
 }
 
 model ConversationMember {
-  id             String       @id @default(uuid()) @db.Uuid
-  conversationId String       @db.Uuid
-  userId         String       @db.Uuid
-  lastReadAt     DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  conversation   Conversation @relation(fields: [conversationId], references: [id])
-  user           User         @relation(fields: [userId], references: [id])
+  id              String       @id @default(uuid()) @db.Uuid
+  conversationId  String       @db.Uuid
+  userId          String       @db.Uuid
+  lastReadAt      DateTime?
+  /// Last time this member's app received the conversation list or unread count (messages up to here are "Delivered").
+  lastDeliveredAt DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  conversation    Conversation @relation(fields: [conversationId], references: [id])
+  user            User         @relation(fields: [userId], references: [id])
 
   @@unique([conversationId, userId])
   @@index([userId])
@@ -2398,34 +2534,66 @@ model ConversationMember {
 }
 
 model Message {
-  id             String       @id @default(uuid()) @db.Uuid
-  conversationId String       @db.Uuid
-  senderId       String       @db.Uuid
-  body           String
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  conversation   Conversation @relation(fields: [conversationId], references: [id])
-  sender         User         @relation(fields: [senderId], references: [id])
+  id              String              @id @default(uuid()) @db.Uuid
+  conversationId  String              @db.Uuid
+  senderId        String              @db.Uuid
+  body            String
+  /// Client-generated id for the send; a retried request with the same id returns the stored message (no duplicates).
+  clientMessageId String?             @db.Uuid
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  conversation    Conversation        @relation(fields: [conversationId], references: [id])
+  sender          User                @relation(fields: [senderId], references: [id])
+  attachments     MessageAttachment[]
 
+  @@unique([conversationId, senderId, clientMessageId])
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
 }
 
+/// A photo or document attached to a message. Uploaded to quarantine, verified (size, type, SHA-256, malware scan
+/// when enabled), then linked to the message in the same transaction as the send. Downloads use short-lived URLs.
+model MessageAttachment {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @db.Uuid
+  clinicId       String       @db.Uuid
+  messageId      String?      @db.Uuid
+  uploadedById   String       @db.Uuid
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  checksumSha256 String
+  storageKey     String
+  status         UploadStatus @default(PENDING_UPLOAD)
+  scanStatus     ScanStatus   @default(PENDING)
+  rejectReason   String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  message        Message?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, createdAt])
+  @@index([messageId])
+  @@map("message_attachments")
+}
+
 model Notification {
-  id         String                 @id @default(uuid()) @db.Uuid
-  userId     String                 @db.Uuid
-  category   NotificationCategory
-  title      String
-  body       String
-  link       String?
-  data       Json?
-  dedupeKey  String                 @unique
-  readAt     DateTime?
-  createdAt  DateTime               @default(now())
-  updatedAt  DateTime               @updatedAt
-  user       User                   @relation(fields: [userId], references: [id])
-  deliveries NotificationDelivery[]
+  id           String                 @id @default(uuid()) @db.Uuid
+  userId       String                 @db.Uuid
+  category     NotificationCategory
+  title        String
+  body         String
+  link         String?
+  data         Json?
+  dedupeKey    String                 @unique
+  readAt       DateTime?
+  /// Shown in the in-app list: the user wants in-app for this category, or another channel failed (fallback).
+  inAppVisible Boolean                @default(true)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  user         User                   @relation(fields: [userId], references: [id])
+  deliveries   NotificationDelivery[]
 
   @@index([userId, createdAt])
   @@map("notifications")
@@ -2459,6 +2627,7 @@ model NotificationDelivery {
   providerRef    String?
   scheduledFor   DateTime            @default(now())
   sentAt         DateTime?
+  deliveredAt    DateTime?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   notification   Notification        @relation(fields: [notificationId], references: [id])
@@ -2529,66 +2698,40 @@ model OutboxEvent {
 // ─────────────────────────── Subscriptions ───────────────────────────
 
 model SubscriptionPlan {
-  id                     String         @id @default(uuid()) @db.Uuid
-  code                   String         @unique
-  name                   String
-  audience               PlanAudience
-  description            String
-  priceMonthly           Decimal        @db.Decimal(10, 2)
-  priceYearly            Decimal        @db.Decimal(10, 2)
-  currency               String         @default("USD")
-  entitlements           Json
-  features               String[]
-  isActive               Boolean        @default(true)
-  sortOrder              Int            @default(0)
-  providerPriceMonthlyId String?
-  providerPriceYearlyId  String?
-  createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
-  subscriptions          Subscription[]
+  id            String         @id @default(uuid()) @db.Uuid
+  code          String         @unique
+  name          String
+  audience      PlanAudience
+  description   String
+  entitlements  Json
+  features      String[]
+  isActive      Boolean        @default(true)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
 
   @@map("subscription_plans")
 }
 
 model Subscription {
-  id                     String                @id @default(uuid()) @db.Uuid
-  planId                 String                @db.Uuid
-  userId                 String?               @db.Uuid
-  clinicId               String?               @db.Uuid
-  status                 SubscriptionStatus
-  interval               String                @default("month")
-  currentPeriodStart     DateTime
-  currentPeriodEnd       DateTime
-  cancelAtPeriodEnd      Boolean               @default(false)
-  cancelledAt            DateTime?
-  provider               String?
-  providerSubscriptionId String?               @unique
-  createdAt              DateTime              @default(now())
-  updatedAt              DateTime              @updatedAt
-  plan                   SubscriptionPlan      @relation(fields: [planId], references: [id])
-  invoices               SubscriptionInvoice[]
-  events                 SubscriptionEvent[]
+  id                 String              @id @default(uuid()) @db.Uuid
+  planId             String              @db.Uuid
+  userId             String?             @db.Uuid
+  clinicId           String?             @db.Uuid
+  status             SubscriptionStatus
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelledAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  plan               SubscriptionPlan    @relation(fields: [planId], references: [id])
+  events             SubscriptionEvent[]
 
   @@index([userId])
   @@index([clinicId])
   @@index([planId])
   @@map("subscriptions")
-}
-
-model SubscriptionInvoice {
-  id             String       @id @default(uuid()) @db.Uuid
-  subscriptionId String       @db.Uuid
-  amount         Decimal      @db.Decimal(10, 2)
-  currency       String
-  status         String
-  periodStart    DateTime
-  periodEnd      DateTime
-  providerRef    String?      @unique
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
-
-  @@map("subscription_invoices")
 }
 
 model SubscriptionEvent {
@@ -2704,6 +2847,7 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
   @@index([clinicId, createdAt])
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
   @@map("audit_logs")
 }
 
@@ -2742,22 +2886,6 @@ model IntegrationAccount {
 
   @@unique([clinicId, provider])
   @@map("integration_accounts")
-}
-
-model WebhookEvent {
-  id          String    @id @default(uuid()) @db.Uuid
-  provider    String
-  eventId     String
-  type        String
-  payload     Json
-  status      String    @default("RECEIVED")
-  error       String?
-  processedAt DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-
-  @@unique([provider, eventId])
-  @@map("webhook_events")
 }
 
 model IdempotencyKey {

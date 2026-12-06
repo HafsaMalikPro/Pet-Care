@@ -22,6 +22,8 @@ import { clinicKeys, useClinic } from '@/features/clinic/context';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { fmtDateTime, petAge } from '@/lib/format';
 import { titleCase } from '@/lib/utils';
+import { readDraft, removeDraft, writeDraft } from '@/lib/clinical-drafts';
+import { type InteractionCheck, InteractionWarnings } from '@/components/clinic/interaction-warnings';
 
 const FIELDS = [
   ['chiefComplaint', 'Chief complaint', 1], ['historyOfPresentIllness', 'History of present illness', 3], ['previousHistory', 'Previous medical history', 2],
@@ -43,7 +45,6 @@ interface Consultation extends Record<FieldKey, string | null> {
   amendments: { id: string; reason: string; authorName: string | null; createdAt: string; previousValue: { field: string; value: string | null } | null; newValue: { field: string; value: string | null } | null }[];
 }
 
-const draftKey = (id: string) => `pc_consult_draft_${id}`;
 const toNotes = (c: Consultation): Notes => ({ ...(Object.fromEntries(FIELDS.map(([k]) => [k, c[k] ?? ''])) as Record<FieldKey, string>), followUpDate: c.followUpDate?.slice(0, 10) ?? '' });
 
 export default function ConsultationPage() {
@@ -64,10 +65,8 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
   const open = c.status === 'IN_PROGRESS';
   const canSign = clinic.can('clinic:clinical.sign');
   const [notes, setNotes] = useState<Notes>(() => {
-    try {
-      const d = JSON.parse(localStorage.getItem(draftKey(c.id)) ?? 'null') as { version: number; notes: Notes } | null;
-      if (d && d.version === c.version && open) return d.notes;
-    } catch { /* ignore */ }
+    const d = readDraft<{ version: number; notes: Notes }>(c.id);
+    if (d && d.version === c.version && open) return d.notes;
     return toNotes(c);
   });
   const version = useRef(c.version);
@@ -78,7 +77,7 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
     try {
       const r = await api.patch<{ version: number }>(`/clinic/consultations/${c.id}`, { version: version.current, ...Object.fromEntries(FIELDS.map(([k]) => [k, n[k] || null])), followUpDate: n.followUpDate || null }, { clinic: true });
       version.current = r.version;
-      try { localStorage.removeItem(draftKey(c.id)); } catch { /* ignore */ }
+      removeDraft(c.id);
       setSave('saved');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'STALE_CONSULTATION') setSave('conflict');
@@ -90,7 +89,7 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
     const next = { ...notes, [k]: v };
     setNotes(next);
     setSave('dirty');
-    try { localStorage.setItem(draftKey(c.id), JSON.stringify({ version: version.current, notes: next })); } catch { /* ignore */ }
+    writeDraft(c.id, { version: version.current, notes: next });
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(next), 1200);
   };
@@ -112,9 +111,30 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
   const [amend, setAmend] = useState<{ field: string; value: string; reason: string }>({ field: 'assessment', value: '', reason: '' });
   const call = (path: string, body: unknown, method: 'post' | 'patch' | 'delete' = 'post') => (method === 'delete' ? api.delete(path, { clinic: true }) : api[method](path, body, { clinic: true }));
   const sign = useMutation({ mutationFn: async () => { if (save !== 'saved') await flush(notes); return api.post(`/clinic/consultations/${c.id}/sign`, {}, { clinic: true }); }, onSuccess: () => { toast.success('Signed. The record is now in the pet’s medical history.'); refresh(); } });
-  const rx = useMutation({ mutationFn: () => api.post('/prescriptions', { petId: c.petId, consultationId: c.id, items: toPayload(rxItems) }, { clinic: true }), onSuccess: () => { setDialog(null); setRxItems([emptyItem()]); refresh(); toast.success('Prescription issued; owner reminders scheduled'); } });
+  const [interaction, setInteraction] = useState<InteractionCheck | null>(null);
+  const [overrideReason, setOverrideReason] = useState('');
+  const editRx = (items: ItemValues[]) => { setRxItems(items); setInteraction(null); setOverrideReason(''); };
+  const rx = useMutation({
+    meta: { silent: true }, // errors are shown inside the dialog
+    mutationFn: () => {
+      const blocking = interaction?.warnings.filter((w) => w.blocking) ?? [];
+      return api.post('/prescriptions', { petId: c.petId, consultationId: c.id, items: toPayload(rxItems), interactionAcknowledgement: blocking.length ? { reason: overrideReason, interactionIds: blocking.map((w) => w.interactionId) } : undefined }, { clinic: true });
+    },
+    onSuccess: () => { setDialog(null); editRx([emptyItem()]); refresh(); toast.success('Prescription issued; owner reminders scheduled'); },
+    onError: (e) => { if (e instanceof ApiError && e.code === 'INTERACTION_ACKNOWLEDGEMENT_REQUIRED') setInteraction(e.details as InteractionCheck); },
+  });
+  /** Shows interaction warnings first (if any); a second submit issues the prescription. */
+  const submitRx = async () => {
+    if (!interaction) {
+      const r = await api.post<InteractionCheck>(`/clinic/pets/${c.petId}/interaction-check`, { items: toPayload(rxItems).map((i) => ({ medicationName: i.medicationName })) }, { clinic: true }).catch(() => null);
+      if (r?.warnings.length) { setInteraction(r); return; }
+    }
+    rx.mutate();
+  };
   const doAmend = useMutation({ mutationFn: () => api.post(`/clinic/consultations/${c.id}/amendments`, { field: amend.field, value: amend.value || null, reason: amend.reason }, { clinic: true }), onSuccess: () => { setDialog(null); setAmend({ field: 'assessment', value: '', reason: '' }); refresh(); toast.success('Amendment saved; the original is preserved'); } });
   const delDx = useMutation({ mutationFn: (dx: string) => api.delete(`/clinic/consultations/${c.id}/diagnoses/${dx}`, { clinic: true }), onSuccess: refresh });
+  const txStatus = useMutation({ mutationFn: (v: { id: string; status: string }) => api.patch(`/clinic/consultations/treatments/${v.id}`, { status: v.status }, { clinic: true }), onSuccess: () => { refresh(); toast.success('Treatment updated'); } });
+  const canWriteClinical = clinic.can('clinic:clinical.write');
 
   const status = { saved: [CheckCircle2, 'All changes saved', 'text-success'], dirty: [PenLine, 'Unsaved changes…', 'text-muted-foreground'], saving: [Loader2, 'Saving…', 'text-muted-foreground'], offline: [CloudOff, 'Offline: saved on this device, will retry', 'text-warning'], conflict: [AlertTriangle, 'Changed elsewhere. Reload to continue.', 'text-danger'] }[save] as [typeof CheckCircle2, string, string];
   const StatusIcon = status[0];
@@ -144,9 +164,17 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
             {!c.diagnoses.length ? <p className="text-muted-foreground">None yet.</p> : c.diagnoses.map((d) => <div key={d.id} className="flex items-start justify-between gap-2"><p>{d.isDifferential && <Badge className="mr-1">Differential</Badge>}{d.name}{d.code ? <span className="text-xs text-muted-foreground"> ({d.code})</span> : null}</p>{open && canSign && <Button size="icon" variant="ghost" aria-label="Remove diagnosis" onClick={() => delDx.mutate(d.id)}><Trash2 /></Button>}</div>)}
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Treatments & procedures</CardTitle>{open && <Button size="sm" variant="ghost" onClick={() => setDialog('tx')}><Plus /></Button>}</CardHeader><CardContent className="space-y-1.5 text-sm">
-            {!c.treatments.length ? <p className="text-muted-foreground">None.</p> : c.treatments.map((t) => <p key={t.id}><Badge className="mr-1">{titleCase(t.type)}</Badge>{t.name} <span className="text-xs text-muted-foreground">({t.status.toLowerCase()})</span></p>)}
+            {!c.treatments.length ? <p className="text-muted-foreground">None.</p> : c.treatments.map((t) => (
+              <div key={t.id} className="flex flex-wrap items-center gap-2"><Badge className="mr-1">{titleCase(t.type)}</Badge>{t.name}
+                {canWriteClinical ? (
+                  <Select className="h-7 w-32 text-xs" aria-label={`Status of ${t.name}`} value={t.status} disabled={txStatus.isPending} onChange={(e) => txStatus.mutate({ id: t.id, status: e.target.value })}>
+                    {['PLANNED', 'ACTIVE', 'COMPLETED', 'CANCELLED'].map((st) => <option key={st} value={st}>{titleCase(st)}</option>)}
+                  </Select>
+                ) : <span className="text-xs text-muted-foreground">({t.status.toLowerCase()})</span>}
+              </div>
+            ))}
           </CardContent></Card>
-          <Card><CardHeader><CardTitle>Prescriptions</CardTitle>{clinic.can('clinic:prescriptions.write') && <Button size="sm" variant="ghost" onClick={() => setDialog('rx')}><Plus /></Button>}</CardHeader><CardContent className="space-y-1.5 text-sm">
+          <Card><CardHeader><CardTitle>Prescriptions</CardTitle>{clinic.can('clinic:prescriptions.write') && <Button size="sm" variant="ghost" aria-label="Add prescription" onClick={() => setDialog('rx')}><Plus /></Button>}</CardHeader><CardContent className="space-y-1.5 text-sm">
             {!c.prescriptions.length ? <p className="text-muted-foreground">None issued.</p> : c.prescriptions.map((p) => <div key={p.id} className="flex justify-between gap-2"><span>{p.items.map((i) => `${i.medicationName} ${i.strength ?? ''}: ${i.dosage}, ${i.frequency}`).join('; ')}</span><StatusBadge status={p.status} /></div>)}
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Lab orders</CardTitle>{clinic.can('clinic:lab.order') && <Button size="sm" variant="ghost" asChild><Link href={`/clinic/laboratory?new=1&pet=${c.petId}&consultation=${c.id}`}><Plus /></Link></Button>}</CardHeader><CardContent className="space-y-1.5 text-sm">
@@ -163,9 +191,11 @@ function Editor({ c, refresh }: { c: Consultation; refresh: () => void }) {
       <QuickFormDialog open={dialog === 'tx'} onOpenChange={(o) => !o && setDialog(null)} title="Add treatment" fields={[{ name: 'type', label: 'Type', type: 'select', required: true, options: ['MEDICATION', 'PROCEDURE', 'SURGERY', 'THERAPY', 'OTHER'].map((t) => [t, titleCase(t)]) }, { name: 'name', label: 'Name', required: true }, { name: 'status', label: 'Status', type: 'select', options: [['PLANNED', 'Planned'], ['ACTIVE', 'Active'], ['COMPLETED', 'Completed']] }, { name: 'startDate', label: 'Date', type: 'date' }, { name: 'description', label: 'Description', type: 'textarea' }]}
         onSubmit={async (v) => { await call(`/clinic/consultations/${c.id}/treatments`, { type: v.type, name: v.name, status: v.status || undefined, startDate: v.startDate || undefined, description: v.description || undefined }); refresh(); }} />
       <Dialog open={dialog === 'rx'} onOpenChange={(o) => !o && setDialog(null)}><DialogContent className="max-w-2xl" title="Issue prescription" description={`For ${c.pet.name}. Verify dosage against current professional guidance and local regulations.`}>
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const v = validateItems(rxItems); setRxError(v); if (!v) rx.mutate(); }}>
-          <MedicationItemsEditor items={rxItems} onChange={setRxItems} error={rxError} />
-          <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" loading={rx.isPending}>Issue prescription</Button></DialogFooter>
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const v = validateItems(rxItems); setRxError(v); if (!v) void submitRx(); }}>
+          <MedicationItemsEditor items={rxItems} onChange={editRx} error={rxError} />
+          {interaction && interaction.warnings.length > 0 && <InteractionWarnings check={interaction} reason={overrideReason} onReason={setOverrideReason} />}
+          {rx.error && !(rx.error instanceof ApiError && rx.error.code === 'INTERACTION_ACKNOWLEDGEMENT_REQUIRED') && <InlineAlert tone="danger">{errorMessage(rx.error)}</InlineAlert>}
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" loading={rx.isPending} disabled={Boolean(interaction?.warnings.some((w) => w.blocking)) && overrideReason.trim().length < 10}>{interaction?.warnings.length ? 'Issue despite warnings' : 'Issue prescription'}</Button></DialogFooter>
         </form>
       </DialogContent></Dialog>
       <Dialog open={dialog === 'amend'} onOpenChange={(o) => !o && setDialog(null)}><DialogContent title="Amend signed record" description="The original text is preserved with your name, reason and time.">

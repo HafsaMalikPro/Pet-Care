@@ -71,6 +71,18 @@ if (!configured) console.warn('R2 live test SKIPPED: set R2_TEST_ENDPOINT, R2_TE
     expect(await storage.headObject(key)).toEqual({ size: part1.length + part2.length });
   });
 
+  it('SEC-01/PERF-07: copies server-side to an immutable key and streams it back', async () => {
+    const src = `${prefix}/quarantine/scan.png`; const dst = `${prefix}/documents/final-scan.png`; keys.push(src, dst);
+    const body = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(4096)]);
+    await storage.putObject(src, body, 'image/png');
+    await storage.copyObject(src, dst);
+    await storage.deleteObject(src);
+    expect(await storage.headObject(src)).toBeNull();
+    const chunks: Buffer[] = [];
+    for await (const c of await storage.getObjectStream(dst)) chunks.push(Buffer.from(c as Buffer));
+    expect(createHash('sha256').update(Buffer.concat(chunks)).digest('hex')).toBe(createHash('sha256').update(body).digest('hex'));
+  });
+
   it('deletes objects', async () => {
     const key = `${prefix}/temp.pdf`;
     await storage.putObject(key, Buffer.from('%PDF-1.4'), 'application/pdf');

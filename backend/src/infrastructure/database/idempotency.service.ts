@@ -5,7 +5,7 @@ import { sha256 } from '../../common/utils/crypto';
 import { PrismaService } from './prisma.service';
 
 /**
- * Idempotency keys for critical endpoints (booking, payments). A retried request with the same key
+ * Idempotency keys for critical endpoints (e.g. booking). A retried request with the same key
  * returns the original response; the same key with a different body is rejected; concurrent duplicates get 409.
  */
 @Injectable()

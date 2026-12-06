@@ -17,8 +17,8 @@ const UUID = new ParseUUIDPipe();
 const bool = ({ value }: { value: unknown }) => value === true || value === 'true';
 
 class UsersQuery extends PaginationQueryDto { @ApiPropertyOptional({ enum: UserStatus }) @IsOptional() @IsEnum(UserStatus) status?: UserStatus; @ApiPropertyOptional({ enum: RoleCode }) @IsOptional() @IsEnum(RoleCode) role?: RoleCode; }
-class StatusDto { @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) @IsIn(['ACTIVE', 'SUSPENDED']) status: 'ACTIVE' | 'SUSPENDED'; @ApiProperty() @IsString() @Length(3, 500) reason: string; }
-class RoleDto { @ApiProperty({ enum: ['SUPER_ADMIN', 'PLATFORM_ADMIN'] }) @IsIn(['SUPER_ADMIN', 'PLATFORM_ADMIN']) role: RoleCode; @ApiProperty() @IsBoolean() grant: boolean; }
+class UserStatusDto { @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) @IsIn(['ACTIVE', 'SUSPENDED']) status: 'ACTIVE' | 'SUSPENDED'; @ApiProperty() @IsString() @Length(3, 500) reason: string; }
+class RoleDto { @ApiProperty({ enum: ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'CLINICAL_REVIEWER'] }) @IsIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'CLINICAL_REVIEWER']) role: RoleCode; @ApiProperty() @IsBoolean() grant: boolean; }
 class RangeQuery { @ApiPropertyOptional() @IsOptional() @IsDateString() from?: string; @ApiPropertyOptional() @IsOptional() @IsDateString() to?: string; }
 class CatalogQuery extends PaginationQueryDto { @ApiPropertyOptional() @IsOptional() @IsString() speciesCode?: string; }
 class CatalogDto {
@@ -50,7 +50,7 @@ class AssignTierDto {
   @ApiPropertyOptional({ description: 'Duration in months; omit for an open-ended assignment' }) @IsOptional() @IsInt() @Min(1) @Max(120) months?: number;
 }
 class StatusQuery extends PaginationQueryDto { @ApiPropertyOptional() @IsOptional() @IsString() status?: string; }
-class AuditQuery extends PaginationQueryDto { @ApiPropertyOptional() @IsOptional() @IsString() action?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityType?: string; @ApiPropertyOptional() @IsOptional() @IsUUID() actorId?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityId?: string; }
+class AuditQuery extends PaginationQueryDto { @ApiPropertyOptional({ description: 'Keyset cursor from meta.nextCursor (page is then ignored; meta.total is -1)' }) @IsOptional() @IsString() @MaxLength(200) cursor?: string; @ApiPropertyOptional() @IsOptional() @IsString() action?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityType?: string; @ApiPropertyOptional() @IsOptional() @IsUUID() actorId?: string; @ApiPropertyOptional() @IsOptional() @IsString() entityId?: string; }
 class SettingDto { @ApiProperty() @IsDefined() value: unknown; }
 class FlagDto { @ApiProperty() @IsBoolean() enabled: boolean; }
 class ArticleDto {
@@ -78,10 +78,11 @@ const rangeOf = (q: RangeQuery) => ({ from: q.from ? new Date(q.from) : new Date
 class AdminController {
   constructor(private readonly svc: AdminService, private readonly content: ContentService, private readonly support: SupportService, private readonly tiers: SubscriptionsService) {}
   @Get('analytics') @RequirePermissions('platform:analytics.view') analytics(@Query() q: RangeQuery) { return this.svc.analytics(rangeOf(q)); }
+  @Get('queues') @RequirePermissions('platform:analytics.view') queues() { return this.svc.queueStats(); }
 
   @Get('users') @RequirePermissions('platform:users.manage') users(@Query() q: UsersQuery) { return this.svc.users(q); }
   @Get('users/:id') @RequirePermissions('platform:users.manage') user(@Param('id', UUID) id: string) { return this.svc.user(id); }
-  @Post('users/:id/status') @HttpCode(200) @RequirePermissions('platform:users.manage') @RequireStepUp() userStatus(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Body() d: StatusDto, @ReqMeta() m: RequestMeta) { return this.svc.setUserStatus(u, id, d.status, d.reason, m); }
+  @Post('users/:id/status') @HttpCode(200) @RequirePermissions('platform:users.manage') @RequireStepUp() userStatus(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Body() d: UserStatusDto, @ReqMeta() m: RequestMeta) { return this.svc.setUserStatus(u, id, d.status, d.reason, m); }
   @Post('users/:id/roles') @HttpCode(200) @RequirePermissions('platform:admins.manage') @RequireStepUp() role(@CurrentUser() u: AuthUser, @Param('id', UUID) id: string, @Body() d: RoleDto, @ReqMeta() m: RequestMeta) { return this.svc.setPlatformRole(u, id, d.role, d.grant, m); }
 
   @Get('catalogs/:kind') @RequirePermissions('platform:catalog.manage') catalog(@Param('kind') k: string, @Query() q: CatalogQuery) { return this.svc.catalog(kindOf(k), q); }

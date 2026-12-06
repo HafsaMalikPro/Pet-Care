@@ -18,7 +18,7 @@ import { fmtDate } from '@/lib/format';
 import { titleCase } from '@/lib/utils';
 
 interface Tier { id: string; code: string; name: string; audience: string; description: string; features: string[]; isActive: boolean; entitlements: Record<string, number | boolean>; _count: { subscriptions: number } }
-interface Assignment { id: string; status: string; provider: string | null; currentPeriodEnd: string; createdAt: string; plan: { name: string; code: string }; subscriber: string | null }
+interface Assignment { id: string; status: string; currentPeriodEnd: string; createdAt: string; plan: { name: string; code: string }; subscriber: string | null }
 
 /** Access tiers: limits and enabled modules per account. No prices or payments (out of scope). */
 export default function AdminTiers() {

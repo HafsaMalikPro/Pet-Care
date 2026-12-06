@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.1 (unreleased): round 2 (2026-11-25)
+- **Payments fully removed from the schema:** payment, refund, payment-transaction, webhook-event and subscription-invoice tables; invoice `amountPaid`/`amountRefunded`; plan prices, currency and provider IDs; subscription provider/interval/cancel-at-period-end; enum values `PARTIALLY_PAID`, `PAID`, `REFUNDED`, `TRIALING`, `PAST_DUE`, `PAYMENT`. Data converted, not dropped silently. Access tiers (admin-assigned limits) are kept.
+- **SEC-22 (behaviour and API change):** `POST /auth/register` always returns `202 { sent: true }` and creates no session; users verify their email and then sign in. Re-registering an unverified address lets the inbox owner take it over on verification.
+- **SEC-23:** nonce-based CSP with `'strict-dynamic'`; every page renders per request.
+- **SEC-24:** `pnpm audit` clean (zod 4 in the frontend; overrides for Prisma CLI and Nest CLI transitive deps).
+- **RLS stage 2a–2c:** tenant set automatically on every query of clinic requests; policies on 31 tables; cross-clinic clinical reads only under an active FULL owner grant.
+- Tests: SEC-22 and RLS stage-2 regressions, schema no-payment assertion, CSP unit and Playwright tests, DOM-sink guard; E2E helpers sign in after registration and honour sign-in rate limits.
+
+## 0.4.0 (unreleased): security and scalability hardening (2026-11-25)
+Full findings, fixes and evidence: `docs/SECURITY_AUDIT.md`, `docs/PERFORMANCE_AUDIT.md`, `docs/LOAD_TEST_RESULTS.md`.
+
+### Security
+- **SEC-01** Uploads: URLs only for `quarantine/` keys; bytes copied server-side to an immutable `final-…` key before verification (documents, clinic documents, pet photos); pet photos capped at 8 MB; multipart part URLs ≤ 15 min; quarantine purge job.
+- **SEC-02** Browser refreshes serialized across tabs (Web Locks); server reuse detection unchanged.
+- **SEC-03** Google linking clears password, MFA and sessions of unverified accounts (pre-hijacking).
+- **SEC-04/05/06** Lockout per (account, IP) + account-wide threshold; single-use TOTP codes, constant-time compare; step-up for MFA setup/disable and password-less account deletion; strict throttles on MFA and password change; failed current-password checks count toward lockout.
+- **SEC-07** Geocoding: validated, cached, provider-paced, 20/min per IP, timeouts.
+- **SEC-08** Clinical drafts in `sessionStorage`, cleared at sign-out and session end.
+- **SEC-09/16** Body-parser errors → 413/400 with request IDs, no parser text.
+- **SEC-10** Bounded failed-job retention; `GET /admin/queues`.
+- **SEC-11** WebSocket Origin check, per-user socket cap, no socket cookie auth in production.
+- **SEC-12** Per-user rate limits for authenticated traffic plus a per-IP ceiling.
+- **SEC-13/14** Atomic, single-use reset tokens; constant-time forgot-password responses.
+- **SEC-15/21** HKDF-derived `v2` ciphertexts with key rotation (`DATA_ENCRYPTION_KEY_PREVIOUS`); legacy data readable and re-encrypted; no key-less or JWT-secret encryption in production.
+- **SEC-17** AI assistant fails closed; data-sharing disclosure on the assistant page.
+- **SEC-18** Cancelled bookings no longer grant clinic access to a pet (**behaviour change**).
+- **SEC-19** `TRUST_PROXY` defaults to 0 and is required in production (**deployment change**).
+- **SEC-20** ClamAV error replies fail closed; streaming scans.
+
+### Scalability
+- **PERF-01** Redis authorization cache with per-user versioned invalidation.
+- **PERF-02** Pool size/timeouts, 30 s statement timeout, 60 s idle-in-transaction timeout, slow-query log, HTTP server timeouts.
+- **PERF-03** Two-phase public clinic directory; SQL low-stock paging; keyset cursors for notifications and audit logs (new index `20261125090000_audit_log_created_index`).
+- **PERF-04/05** Batched outbox relay; paged maintenance jobs.
+- **PERF-07/08/09/10/12** Streaming document processing; public catalog/content cache with invalidation; per-queue worker concurrency, worker heartbeat and `GET /health/workers`; no duplicate pushes on retry; batched socket revalidation.
+- **FUNC-01** Clinic directory text search no longer dropped when combined with the emergency filter.
+
+### Tests and tooling
+- New: `test/integration/hardening.int-spec.ts` (34), `test/unit/hardening.spec.ts` (19), frontend `refresh-lock.test.ts` and `clinical-drafts.test.ts`; R2 live test covers server-side copy and streaming. `loadtest/` (k6) for reproducible local load tests.
+- Repository moved to `~/Projects/PetCare` (out of iCloud); git baseline `034ea38`.
+
 ## 0.3.0 (unreleased): Phase 2, architecture decisions and audit fixes
 ### Decisions (see `docs/INFRASTRUCTURE.md`)
 - Web-only product (PRD §1); API contracts documented for future React Native clients (`docs/MOBILE_API.md`).

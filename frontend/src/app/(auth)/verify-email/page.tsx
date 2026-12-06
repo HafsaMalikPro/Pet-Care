@@ -22,7 +22,7 @@ function Verify() {
     <div className="space-y-3"><XCircle className="h-8 w-8 text-danger" /><h1 className="text-xl font-semibold">Link not valid</h1><p className="text-sm text-muted-foreground">{errorMessage(verify.error)} Sign in to request a new link.</p><Button asChild><Link href="/login">Go to sign in</Link></Button></div>
   );
   return (
-    <div className="space-y-3"><CheckCircle2 className="h-8 w-8 text-success" /><h1 className="text-xl font-semibold">Email verified</h1><p className="text-sm text-muted-foreground">Thanks! Your account is ready.</p><Button asChild><Link href="/dashboard">Continue to PetCare</Link></Button></div>
+    <div className="space-y-3"><CheckCircle2 className="h-8 w-8 text-success" /><h1 className="text-xl font-semibold">Email verified</h1><p className="text-sm text-muted-foreground">Thanks! Your account is ready. Sign in to continue.</p><Button asChild><Link href="/login?next=%2Fonboarding">Sign in</Link></Button></div>
   );
 }
 export default function VerifyEmailPage() {

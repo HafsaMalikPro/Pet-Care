@@ -56,7 +56,7 @@ export class VaccinationsService {
 
   async syncReminders(tx: Tx, vaccinationId: string) {
     const v = await tx.vaccination.findUniqueOrThrow({ where: { id: vaccinationId } });
-    const tz = await petTimezone(this.prisma, v.petId);
+    const tz = await petTimezone(tx, v.petId);
     // Only the latest record of a vaccine drives reminders; older ones are superseded.
     const newer = await tx.vaccination.findFirst({ where: { petId: v.petId, id: { not: v.id }, administeredAt: { gt: v.administeredAt }, ...(v.vaccineId ? { vaccineId: v.vaccineId } : { vaccineName: { equals: v.vaccineName, mode: 'insensitive' } }) } });
     const version = Math.floor(v.updatedAt.getTime() / 1000);

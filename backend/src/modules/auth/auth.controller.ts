@@ -4,7 +4,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { AuthUser } from '../../common/authz/auth-user';
-import { CurrentUser, Public, ReqMeta, RequestMeta } from '../../common/decorators';
+import { CurrentUser, Public, ReqMeta, RequestMeta, RequireStepUp } from '../../common/decorators';
 import { AppError } from '../../common/errors';
 import { safeEqual } from '../../common/utils/crypto';
 import { clearAuthCookies, COOKIE, setAuthCookies } from './auth.cookies';
@@ -33,12 +33,10 @@ export class AuthController {
     setAuthCookies(res, { access: t.accessToken, accessTtlSeconds: t.accessTtlSeconds, refresh: t.refreshToken, refreshExpires: t.refreshExpires, secure: this.secure, domain: this.config.get('auth.cookieDomain') });
   }
 
-  @Public() @Throttle(STRICT) @Post('register')
-  @ApiOperation({ summary: 'Register a pet-owner account (sends a verification email)' })
-  async register(@Body() dto: RegisterDto, @ReqMeta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
-    const { tokens, me } = await this.auth.register(dto, meta);
-    this.setCookies(res, tokens);
-    return { user: me, accessToken: tokens.accessToken, expiresIn: tokens.accessTtlSeconds };
+  @Public() @Throttle(STRICT) @Post('register') @HttpCode(202)
+  @ApiOperation({ summary: 'Register a pet-owner account: always 202 { sent: true } (no account enumeration, no session); verify the email, then sign in' })
+  register(@Body() dto: RegisterDto, @ReqMeta() meta: RequestMeta) {
+    return this.auth.register(dto, meta);
   }
 
   @Public() @Throttle(STRICT) @Post('login') @HttpCode(200)
@@ -115,8 +113,8 @@ export class AuthController {
   }
 
   @Public() @Throttle(STRICT) @Post('verify-email') @HttpCode(200)
-  verify(@Body() dto: TokenDto) {
-    return this.auth.verifyEmail(dto.token);
+  verify(@Body() dto: TokenDto, @ReqMeta() meta: RequestMeta) {
+    return this.auth.verifyEmail(dto.token, meta);
   }
 
   @Post('resend-verification') @HttpCode(200)
@@ -135,7 +133,7 @@ export class AuthController {
     return this.auth.updateProfile(user.id, dto);
   }
 
-  @Post('change-password') @HttpCode(200)
+  @Throttle(STRICT) @Post('change-password') @HttpCode(200)
   changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto, @ReqMeta() meta: RequestMeta) {
     return this.auth.changePassword(user.id, user.sessionId, dto, meta);
   }
@@ -171,25 +169,26 @@ export class AuthController {
     return this.auth.loginHistory(user.id);
   }
 
-  @Post('mfa/setup') @HttpCode(200)
+  // Setting up or removing MFA changes how the account signs in: both need recent re-authentication (SEC-05).
+  @Throttle(STRICT) @RequireStepUp() @Post('mfa/setup') @HttpCode(200)
   mfaSetup(@CurrentUser() user: AuthUser) {
     return this.auth.mfaSetup(user.id);
   }
 
-  @Post('mfa/enable') @HttpCode(200)
+  @Throttle(STRICT) @Post('mfa/enable') @HttpCode(200)
   mfaEnable(@CurrentUser() user: AuthUser, @Body() dto: MfaCodeDto, @ReqMeta() meta: RequestMeta) {
     return this.auth.mfaEnable(user.id, dto.code, meta);
   }
 
-  @Post('mfa/disable') @HttpCode(200)
+  @Throttle(STRICT) @RequireStepUp() @Post('mfa/disable') @HttpCode(200)
   mfaDisable(@CurrentUser() user: AuthUser, @Body() dto: MfaCodeDto, @ReqMeta() meta: RequestMeta) {
     return this.auth.mfaDisable(user.id, dto.code, meta);
   }
 
-  @Post('delete-account') @HttpCode(200)
+  @Throttle(STRICT) @Post('delete-account') @HttpCode(200)
   @ApiOperation({ summary: 'Delete (anonymize) the account. Pets are archived; clinic clinical records are retained.' })
   async deleteAccount(@CurrentUser() user: AuthUser, @Body() dto: DeleteAccountDto, @ReqMeta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
-    const result = await this.auth.deleteAccount(user.id, dto.password, meta);
+    const result = await this.auth.deleteAccount(user.id, user.sessionId, dto.password, meta);
     clearAuthCookies(res, this.secure, this.config.get('auth.cookieDomain'));
     return result;
   }

@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { PawPrint, UserPlus } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { PatientPicker } from '@/components/clinic/new-appointment';
 import { DemoBadge } from '@/components/ui/badge';
@@ -19,6 +20,7 @@ import { fmtDate } from '@/lib/format';
 import type { PatientRow } from '@/components/clinic/new-appointment';
 
 export default function PatientsPage() {
+  const router = useRouter();
   const clinic = useClinic();
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -39,7 +41,7 @@ export default function PatientsPage() {
           <Pagination meta={res.data.meta} onPage={setPage} />
         </Card>
       )}
-      {reg && <Dialog open onOpenChange={setReg}><DialogContent title="Register a patient"><PatientPicker value={null} onChange={(p) => { if (p) { setReg(false); window.location.href = `/clinic/patients/${p.id}`; } }} /></DialogContent></Dialog>}
+      {reg && <Dialog open onOpenChange={setReg}><DialogContent title="Register a patient"><PatientPicker value={null} onChange={(p) => { if (p) { setReg(false); router.push(`/clinic/patients/${p.id}`); } }} /></DialogContent></Dialog>}
     </>
   );
 }

@@ -16,7 +16,7 @@ export class SubscriptionsService {
   constructor(private readonly prisma: PrismaService, private readonly entitlements: EntitlementsService, private readonly audit: AuditService) {}
 
   private current(where: { userId?: string; clinicId?: string }) {
-    return this.prisma.subscription.findFirst({ where: { ...where, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] }, currentPeriodEnd: { gt: new Date() } }, select: { id: true, status: true, currentPeriodEnd: true, plan: { select: { code: true, name: true } } }, orderBy: { createdAt: 'desc' } });
+    return this.prisma.subscription.findFirst({ where: { ...where, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } }, select: { id: true, status: true, currentPeriodEnd: true, plan: { select: { code: true, name: true } } }, orderBy: { createdAt: 'desc' } });
   }
 
   async mine(user: AuthUser) {
@@ -40,8 +40,8 @@ export class SubscriptionsService {
     const end = new Date(Date.now() + (dto.months ?? 1200) * 30 * 86_400_000);
     const target = dto.clinicId ? { clinicId: dto.clinicId } : { userId: dto.userId };
     const sub = await this.prisma.$transaction(async (tx) => {
-      await tx.subscription.updateMany({ where: { ...target, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } }, data: { status: 'CANCELLED', cancelledAt: new Date() } });
-      const s = await tx.subscription.create({ data: { planId: plan.id, ...target, status: 'ACTIVE', currentPeriodStart: new Date(), currentPeriodEnd: end, provider: 'admin' } });
+      await tx.subscription.updateMany({ where: { ...target, status: 'ACTIVE' }, data: { status: 'CANCELLED', cancelledAt: new Date() } });
+      const s = await tx.subscription.create({ data: { planId: plan.id, ...target, status: 'ACTIVE', currentPeriodStart: new Date(), currentPeriodEnd: end } });
       await tx.subscriptionEvent.create({ data: { subscriptionId: s.id, type: 'ASSIGNED_BY_ADMIN', actorId: actor.id } });
       return s;
     });
@@ -60,7 +60,7 @@ export class SubscriptionsService {
 
   /** Maintenance: time-limited assignments lapse at the end of their period. */
   async expire() {
-    const r = await this.prisma.subscription.updateMany({ where: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] }, currentPeriodEnd: { lt: new Date() } }, data: { status: 'EXPIRED' } });
+    const r = await this.prisma.subscription.updateMany({ where: { status: 'ACTIVE', currentPeriodEnd: { lt: new Date() } }, data: { status: 'EXPIRED' } });
     return r.count;
   }
 }

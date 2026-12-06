@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { QuickFormDialog } from '@/components/forms/quick-form';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
@@ -49,11 +50,13 @@ export default function BranchesPage() {
   const inv = () => qc.invalidateQueries({ queryKey: clinicKeys.all(clinic.clinicId) });
   const delHoliday = useMutation({ mutationFn: (id: string) => api.delete(`/clinic/holidays/${id}`, { clinic: true }), onSuccess: inv });
   const delDept = useMutation({ mutationFn: (id: string) => api.delete(`/clinic/departments/${id}`, { clinic: true }), onSuccess: inv });
+  const { ask, dialog: confirmDialog } = useConfirm();
   if (q.isLoading) return <CardSkeleton rows={5} />;
   if (q.isError || !q.data) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const b0 = editBranch;
   return (
     <>
+      {confirmDialog}
       <PageHeader title="Branches, hours & holidays" actions={<Button onClick={() => { setEditBranch(null); setDialog('branch'); }}><Plus /> Branch</Button>} />
       <div className="grid gap-4 lg:grid-cols-2">
         {q.data.branches.map((b) => (
@@ -61,10 +64,10 @@ export default function BranchesPage() {
             <CardContent><Hours b={b} /></CardContent></Card>
         ))}
         <Card><CardHeader><CardTitle>Holidays & closures</CardTitle><Button size="sm" variant="ghost" onClick={() => setDialog('holiday')}><Plus /></Button></CardHeader><CardContent>
-          {!q.data.holidays.length ? <p className="text-sm text-muted-foreground">No upcoming closures. Closed days are removed from online availability.</p> : <ul className="divide-y text-sm">{q.data.holidays.map((h) => <li key={h.id} className="flex items-center justify-between py-2"><span>{fmtDay(h.date)} · {h.name}{h.branchId ? ` (${q.data.branches.find((b) => b.id === h.branchId)?.name})` : ' (all branches)'}</span><Button size="icon" variant="ghost" aria-label="Remove" onClick={() => delHoliday.mutate(h.id)}><Trash2 /></Button></li>)}</ul>}
+          {!q.data.holidays.length ? <p className="text-sm text-muted-foreground">No upcoming closures. Closed days are removed from online availability.</p> : <ul className="divide-y text-sm">{q.data.holidays.map((h) => <li key={h.id} className="flex items-center justify-between py-2"><span>{fmtDay(h.date)} · {h.name}{h.branchId ? ` (${q.data.branches.find((b) => b.id === h.branchId)?.name})` : ' (all branches)'}</span><Button size="icon" variant="ghost" aria-label="Remove" onClick={() => ask({ title: 'Remove this closure?', description: 'Online booking reopens for this day if the branch is normally open.', confirmLabel: 'Remove', run: () => delHoliday.mutateAsync(h.id) })}><Trash2 /></Button></li>)}</ul>}
         </CardContent></Card>
         <Card><CardHeader><CardTitle>Departments</CardTitle><Button size="sm" variant="ghost" onClick={() => setDialog('dept')}><Plus /></Button></CardHeader><CardContent className="flex flex-wrap gap-2">
-          {q.data.departments.map((d) => <Badge key={d.id} className="gap-1">{d.name}<button aria-label={`Remove ${d.name}`} onClick={() => delDept.mutate(d.id)}>×</button></Badge>)}{!q.data.departments.length && <p className="text-sm text-muted-foreground">None.</p>}
+          {q.data.departments.map((d) => <Badge key={d.id} className="gap-1">{d.name}<button aria-label={`Remove ${d.name}`} onClick={() => ask({ title: `Remove the ${d.name} department?`, confirmLabel: 'Remove', run: () => delDept.mutateAsync(d.id) })}>×</button></Badge>)}{!q.data.departments.length && <p className="text-sm text-muted-foreground">None.</p>}
         </CardContent></Card>
       </div>
       <QuickFormDialog key={b0?.id ?? 'new'} open={dialog === 'branch'} onOpenChange={(o) => !o && setDialog(null)} title={b0 ? 'Edit branch' : 'New branch'}

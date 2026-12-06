@@ -1,16 +1,19 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { NotificationCategory } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { AuthUser } from '../../common/authz/auth-user';
-import { CurrentUser } from '../../common/decorators';
+import { CurrentUser, Public } from '../../common/decorators';
+import { verifyPushAck } from '../../common/utils/push-ack';
 import { Errors } from '../../common/errors';
-import { paginate, PaginationQueryDto, skipTake } from '../../common/pagination/pagination';
+import { afterCursor, cursorPage, decodeCursor, nextCursorAfter, paginate, PaginationQueryDto, skipTake } from '../../common/pagination/pagination';
 import { HHMM } from '../../common/utils/time';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { PushService } from '../../infrastructure/email/push.service';
 import { SmsService } from '../../infrastructure/email/sms.service';
+import { isAllowedPushEndpoint } from '../../common/utils/push-endpoint';
 
 class PreferenceDto {
   @ApiProperty({ enum: NotificationCategory }) @IsEnum(NotificationCategory) category: NotificationCategory;
@@ -30,8 +33,13 @@ class PushSubscriptionDto {
   @ApiProperty() @IsString() @MaxLength(200) p256dh: string;
   @ApiProperty() @IsString() @MaxLength(200) auth: string;
 }
+class PushAckDto {
+  @ApiProperty() @IsUUID() deliveryId: string;
+  @ApiProperty() @IsString() @MaxLength(100) token: string;
+}
 class ListQuery extends PaginationQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() unread?: string;
+  @ApiPropertyOptional({ description: 'Keyset cursor from meta.nextCursor; when set, `page` is ignored and meta.total is -1' }) @IsOptional() @IsString() @MaxLength(200) cursor?: string;
 }
 
 @ApiTags('Notifications')
@@ -41,17 +49,22 @@ export class NotificationsController {
 
   @Get('notifications')
   async list(@CurrentUser() user: AuthUser, @Query() q: ListQuery) {
-    const where = { userId: user.id, ...(q.unread === 'true' ? { readAt: null } : {}) };
+    const where = { userId: user.id, inAppVisible: true, ...(q.unread === 'true' ? { readAt: null } : {}) };
+    const select = { id: true, category: true, title: true, body: true, link: true, readAt: true, createdAt: true, deliveries: { where: { channel: { not: 'IN_APP' as const } }, select: { channel: true, status: true, sentAt: true, deliveredAt: true } } };
+    if (q.cursor) {
+      const rows = await this.prisma.notification.findMany({ where: { AND: [where, afterCursor(decodeCursor(q.cursor))] }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: q.pageSize + 1, select });
+      return cursorPage(rows, q.pageSize);
+    }
     const [rows, total] = await Promise.all([
-      this.prisma.notification.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(q), select: { id: true, category: true, title: true, body: true, link: true, readAt: true, createdAt: true } }),
+      this.prisma.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...skipTake(q), select }),
       this.prisma.notification.count({ where }),
     ]);
-    return paginate(rows, total, q);
+    return paginate(rows, total, q, { nextCursor: nextCursorAfter(rows, total, q) });
   }
 
   @Get('notifications/unread-count')
   async unread(@CurrentUser() user: AuthUser) {
-    return { unread: await this.prisma.notification.count({ where: { userId: user.id, readAt: null } }) };
+    return { unread: await this.prisma.notification.count({ where: { userId: user.id, readAt: null, inAppVisible: true } }) };
   }
 
   @Post('notifications/:id/read') @HttpCode(200)
@@ -63,7 +76,7 @@ export class NotificationsController {
 
   @Post('notifications/read-all') @HttpCode(200)
   async readAll(@CurrentUser() user: AuthUser) {
-    const r = await this.prisma.notification.updateMany({ where: { userId: user.id, readAt: null }, data: { readAt: new Date() } });
+    const r = await this.prisma.notification.updateMany({ where: { userId: user.id, readAt: null, inAppVisible: true }, data: { readAt: new Date() } });
     return { updated: r.count };
   }
 
@@ -73,7 +86,7 @@ export class NotificationsController {
       this.prisma.notificationPreference.findMany({ where: { userId: user.id } }),
       this.prisma.userProfile.findUnique({ where: { userId: user.id }, select: { quietHoursStart: true, quietHoursEnd: true, phone: true, timezone: true } }),
     ]);
-    const DEFAULT_EMAIL = ['APPOINTMENT', 'VACCINATION', 'LABORATORY', 'PRESCRIPTION', 'PAYMENT', 'FOLLOW_UP', 'CAREGIVER', 'ACCOUNT'];
+    const DEFAULT_EMAIL = ['APPOINTMENT', 'VACCINATION', 'LABORATORY', 'PRESCRIPTION', 'FOLLOW_UP', 'CAREGIVER', 'ACCOUNT'];
     const categories = Object.values(NotificationCategory).filter((c) => c !== 'SYSTEM');
     return {
       quietHoursStart: profile?.quietHoursStart ?? null,
@@ -103,6 +116,32 @@ export class NotificationsController {
     return this.prefs(user);
   }
 
+  /**
+   * Public: a service worker confirms it displayed a push notification. The token binds the delivery id and only the
+   * server can mint it. Moves ACCEPTED → DELIVERED (push only), and counts as "Delivered" for a message notification.
+   * Always 202, so the endpoint reveals nothing about ids or tokens.
+   */
+  @Public() @Throttle({ default: { limit: 120, ttl: 60_000 } }) @Post('push/ack') @HttpCode(202)
+  async pushAck(@Body() d: PushAckDto) {
+    if (!verifyPushAck(d.deliveryId, d.token)) return { accepted: true };
+    const delivery = await this.prisma.notificationDelivery.findUnique({ where: { id: d.deliveryId }, include: { notification: { select: { userId: true, data: true } } } });
+    if (!delivery || delivery.channel !== 'PUSH' || !['ACCEPTED', 'DELIVERED'].includes(delivery.status)) return { accepted: true };
+    if (delivery.status === 'ACCEPTED') await this.prisma.notificationDelivery.updateMany({ where: { id: delivery.id, status: 'ACCEPTED' }, data: { status: 'DELIVERED', deliveredAt: new Date() } });
+    // A message notification reached the recipient's device: that message is now "Delivered" for its sender.
+    const data = (delivery.notification.data ?? {}) as { conversationId?: string; messageId?: string };
+    if (data.conversationId && data.messageId) {
+      const msg = await this.prisma.message.findFirst({ where: { id: data.messageId, conversationId: data.conversationId }, select: { createdAt: true } });
+      if (msg) {
+        const userId = delivery.notification.userId;
+        await this.prisma.$executeRaw`
+          INSERT INTO conversation_members (id, "conversationId", "userId", "lastDeliveredAt", "createdAt", "updatedAt")
+          VALUES (gen_random_uuid(), ${data.conversationId}::uuid, ${userId}::uuid, ${msg.createdAt}, now(), now())
+          ON CONFLICT ("conversationId", "userId") DO UPDATE SET "lastDeliveredAt" = GREATEST(conversation_members."lastDeliveredAt", EXCLUDED."lastDeliveredAt"), "updatedAt" = now()`;
+      }
+    }
+    return { accepted: true };
+  }
+
   @Get('push/public-key')
   publicKey() {
     return { enabled: this.push.enabled, publicKey: process.env.VAPID_PUBLIC_KEY ?? null };
@@ -110,6 +149,9 @@ export class NotificationsController {
 
   @Post('push-subscriptions')
   async subscribe(@CurrentUser() user: AuthUser, @Body() dto: PushSubscriptionDto) {
+    if (!isAllowedPushEndpoint(dto.endpoint)) throw Errors.invalid('INVALID_PUSH_ENDPOINT', 'This push endpoint is not from a supported browser push service');
+    // Re-registering a known endpoint moves it to the signed-in user (one browser shared by two accounts). The endpoint
+    // URL is an unguessable capability held only by that browser, which is the proof of possession.
     await this.prisma.pushSubscription.upsert({ where: { endpoint: dto.endpoint }, update: { userId: user.id, p256dh: dto.p256dh, auth: dto.auth }, create: { ...dto, userId: user.id } });
     return { subscribed: true };
   }

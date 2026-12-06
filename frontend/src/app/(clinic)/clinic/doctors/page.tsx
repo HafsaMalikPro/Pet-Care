@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { localToIso, QuickFormDialog } from '@/components/forms/quick-form';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Input, Select } from '@/components/ui/input';
@@ -62,10 +63,12 @@ export default function DoctorsAdminPage() {
   const [dialog, setDialog] = useState<{ kind: 'profile' | 'schedule' | 'leave' | 'credential'; d?: Doctor } | null>(null);
   const inv = () => qc.invalidateQueries({ queryKey: clinicKeys.all(clinic.clinicId) });
   const delLeave = useMutation({ mutationFn: (v: { d: string; l: string }) => api.delete(`/clinic/doctors/${v.d}/leave/${v.l}`, { clinic: true }), onSuccess: inv });
+  const { ask, dialog: confirmDialog } = useConfirm();
   const d = dialog?.d;
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
   return (
     <>
+      {confirmDialog}
       <PageHeader title="Doctors & schedules" description="Profiles shown to owners, working hours, leave and credentials." actions={<Button onClick={() => setDialog({ kind: 'profile' })}><Plus /> Doctor</Button>} />
       {q.isLoading ? <CardSkeleton rows={4} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : !q.data?.length ? <EmptyState title="No doctors yet" description="Add a veterinarian staff member, or create a doctor profile." /> : (
         <div className="grid gap-4 lg:grid-cols-2">{q.data.map((doc) => (
@@ -75,7 +78,7 @@ export default function DoctorsAdminPage() {
               <div><div className="mb-1 flex items-center justify-between"><p className="text-xs font-semibold">Weekly schedule</p><Button size="sm" variant="link" className="h-auto px-0" onClick={() => setDialog({ kind: 'schedule', d: doc })}>Edit schedule</Button></div>
                 {!doc.schedules.length ? <p className="text-muted-foreground">No schedule. This doctor has no bookable slots.</p> : <ul className="grid gap-0.5 text-xs sm:grid-cols-2">{doc.schedules.map((s) => <li key={s.id}>{DAY_NAMES[s.dayOfWeek].slice(0, 3)} {s.startTime}–{s.endTime}{s.breakStart ? ` (break ${s.breakStart}–${s.breakEnd})` : ''} · {s.branch.name}</li>)}</ul>}</div>
               <div><div className="mb-1 flex items-center justify-between"><p className="text-xs font-semibold">Upcoming leave</p><Button size="sm" variant="link" className="h-auto px-0" onClick={() => setDialog({ kind: 'leave', d: doc })}>Add leave</Button></div>
-                {doc.leaves.map((l) => <div key={l.id} className="flex items-center justify-between text-xs"><span>{fmtDateTime(l.startAt)} → {fmtDateTime(l.endAt)}{l.reason ? ` · ${l.reason}` : ''}</span><Button size="icon" variant="ghost" aria-label="Remove leave" onClick={() => delLeave.mutate({ d: doc.id, l: l.id })}><Trash2 /></Button></div>)}{!doc.leaves.length && <p className="text-xs text-muted-foreground">None.</p>}</div>
+                {doc.leaves.map((l) => <div key={l.id} className="flex items-center justify-between text-xs"><span>{fmtDateTime(l.startAt)} → {fmtDateTime(l.endAt)}{l.reason ? ` · ${l.reason}` : ''}</span><Button size="icon" variant="ghost" aria-label="Remove leave" onClick={() => ask({ title: 'Remove this leave?', description: 'The doctor becomes bookable again for this period.', confirmLabel: 'Remove', run: () => delLeave.mutateAsync({ d: doc.id, l: l.id }) })}><Trash2 /></Button></div>)}{!doc.leaves.length && <p className="text-xs text-muted-foreground">None.</p>}</div>
               <div><div className="mb-1 flex items-center justify-between"><p className="text-xs font-semibold">Credentials</p><Button size="sm" variant="link" className="h-auto px-0" onClick={() => setDialog({ kind: 'credential', d: doc })}>Submit credential</Button></div>
                 {doc.credentials.map((c) => <div key={c.id} className="flex items-center justify-between text-xs"><span>{c.title}{c.licenseNumber ? ` · ${c.licenseNumber}` : ''}{c.country ? ` (${c.country})` : ''}</span><StatusBadge status={c.status} /></div>)}{!doc.credentials.length && <p className="text-xs text-muted-foreground">Licenses are shown as verified only after PetCare review.</p>}</div>
             </CardContent>

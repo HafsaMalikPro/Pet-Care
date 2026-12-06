@@ -18,6 +18,9 @@ import { EmptyState, ErrorState, InlineAlert } from '@/components/ui/states';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { petKeys, usePetScope } from '@/features/pets/hooks';
 import { api, errorMessage } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { buildLabComparison, chartableRows, seriesFor } from '@/lib/lab-compare';
+import { LabTrend } from '@/components/charts/line-chart';
 import { fmtDate } from '@/lib/format';
 import type { LabResult } from '@/types/ops';
 
@@ -59,6 +62,38 @@ function AddExternal({ petId, onClose }: { petId: string; onClose: () => void })
   );
 }
 
+function LabComparison({ results }: { results: LabResult[] }) {
+  const c = buildLabComparison(results);
+  const charts = chartableRows(c);
+  const [picked, setPicked] = useState<string | null>(null);
+  if (c.dates.length < 2 || !c.rows.length) return null;
+  const row = charts.find((r) => r.analyte === picked) ?? charts[0];
+  const arrow = { UP: '↑', DOWN: '↓', SAME: '→' } as const;
+  return (
+    <Card data-testid="lab-comparison">
+      <CardHeader><div><CardTitle>Compare across visits</CardTitle><p className="mt-0.5 text-xs text-muted-foreground">Oldest to newest. Values outside the reference range are highlighted; the arrow compares the last two visits. Ask your veterinarian what a change means.</p></div></CardHeader>
+      <CardContent className="overflow-x-auto">
+        <table className="w-full min-w-[32rem] text-sm">
+          <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 pr-3 font-medium">Test</th>{c.dates.map((d) => <th key={d.id} className="py-1 pr-3 font-medium">{fmtDate(d.date)}</th>)}<th className="py-1 font-medium">Trend</th></tr></thead>
+          <tbody>{c.rows.map((row) => (
+            <tr key={row.analyte} className="border-t">
+              <td className="py-1.5 pr-3"><p className="font-medium">{row.analyte}</p><p className="text-[11px] text-muted-foreground">{row.unit ?? ''}{row.referenceLow != null || row.referenceHigh != null ? ` · ref ${row.referenceLow ?? ''}–${row.referenceHigh ?? ''}` : ''}</p></td>
+              {row.cells.map((cell, i) => <td key={i} className={cn('py-1.5 pr-3', cell?.flag && 'font-semibold text-danger')}>{cell ? `${cell.value}${cell.flag ? (cell.flag === 'HIGH' ? ' (high)' : ' (low)') : ''}` : '—'}</td>)}
+              <td className="py-1.5" aria-label={row.trend ? `Trend ${row.trend.toLowerCase()}` : 'No trend'}>{row.trend ? arrow[row.trend] : ''}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {row && (
+          <div className="mt-4 space-y-2">
+            <label className="flex items-center gap-2 text-sm">Chart <select className="rounded-md border bg-surface px-2 py-1 text-sm" aria-label="Test to chart" value={row.analyte} onChange={(e) => setPicked(e.target.value)}>{charts.map((r) => <option key={r.analyte} value={r.analyte}>{r.analyte}</option>)}</select></label>
+            <LabTrend data={seriesFor(c, row, (d) => fmtDate(d, 'd MMM yy'))} unit={row.unit} low={row.referenceLow} high={row.referenceHigh} label={row.analyte} />
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function Inner() {
   const scope = usePetScope();
   const { petId, pet } = scope;
@@ -71,6 +106,7 @@ function Inner() {
       {petId && (q.isLoading ? <CardSkeleton rows={5} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
         <div className="space-y-4">
           {q.data!.pending.length > 0 && <Card><CardHeader><CardTitle>In progress</CardTitle></CardHeader><CardContent><ul className="space-y-1.5 text-sm">{q.data!.pending.map((p) => <li key={p.id} className="flex items-center justify-between gap-2"><span>{p.items.map((i) => i.testName).join(', ')} · {p.clinic.name} · ordered {fmtDate(p.requestedAt)}</span><StatusBadge status={p.status} /></li>)}</ul></CardContent></Card>}
+          <LabComparison results={q.data!.results} />
           {!q.data!.results.length ? <EmptyState icon={FlaskConical} title="No lab results yet" /> : q.data!.results.map((r) => (
             <Card key={r.id}><CardHeader><div><CardTitle>{r.order?.items.map((i) => i.testName).join(', ') ?? r.laboratory ?? 'Laboratory results'}</CardTitle><p className="mt-0.5 text-xs text-muted-foreground">{fmtDate(r.resultDate)}{r.laboratory ? ` · ${r.laboratory}` : ''}{r.order ? ` · ordered by ${r.order.doctor.displayName}, ${r.order.clinic.name}` : ''}</p></div>
               <div className="flex gap-1.5">{r.source === 'OWNER' ? <Badge>Owner-entered</Badge> : <Badge tone="primary">Clinic-verified</Badge>}{r.version > 1 && <Badge tone="outline">Version {r.version}</Badge>}</div></CardHeader>

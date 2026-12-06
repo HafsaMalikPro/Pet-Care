@@ -48,10 +48,19 @@ describe('Clinic sharing (owner consent)', () => {
     expect(new Date(body.expiresAt).getTime()).toBe(new Date('2027-01-31T23:59:59').getTime());
   });
 
-  it('revokes an active grant', async () => {
+  it('revokes an active grant only after the owner confirms', async () => {
     const calls = mockApi({ [`GET /pets/${PET}/clinic-access`]: () => shares, [`DELETE /pets/${PET}/clinic-access/c1`]: () => ({ revoked: true }) });
     renderWithQuery(<ClinicSharing petId={PET} isOwner />);
+    const revoked = () => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/clinic-access/c1'));
+    // Cancel: nothing is sent.
     await userEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/clinic-access/c1'))).toBe(true));
+    expect(await screen.findByText('Stop sharing with Harbor View?')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('Stop sharing with Harbor View?')).toBeNull());
+    expect(revoked()).toBe(false);
+    // Confirm: the grant is revoked.
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke access' }));
+    await waitFor(() => expect(revoked()).toBe(true));
   });
 });

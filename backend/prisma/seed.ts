@@ -43,7 +43,7 @@ async function seedReferenceData() {
     });
   }
   for (const p of PLANS) {
-    const data = { name: p.name, audience: p.audience as PlanAudience, description: p.description, priceMonthly: p.priceMonthly, priceYearly: p.priceYearly, entitlements: p.entitlements, features: [...p.features], sortOrder: p.sortOrder };
+    const data = { name: p.name, audience: p.audience as PlanAudience, description: p.description, entitlements: p.entitlements, features: [...p.features], sortOrder: p.sortOrder };
     await prisma.subscriptionPlan.upsert({ where: { code: p.code }, update: data, create: { code: p.code, ...data } });
   }
   for (const f of FEATURE_FLAGS) await prisma.featureFlag.upsert({ where: { key: f.key }, update: { description: f.description }, create: f });
@@ -145,7 +145,7 @@ async function seedDemo() {
   // DEMO clinic runs on Clinic Professional so billing, inventory and pharmacy can be explored.
   const pro = await prisma.subscriptionPlan.findUniqueOrThrow({ where: { code: 'CLINIC_PROFESSIONAL' } });
   if (!(await prisma.subscription.count({ where: { clinicId: clinic.id } }))) {
-    await prisma.subscription.create({ data: { planId: pro.id, clinicId: clinic.id, status: 'ACTIVE', currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 365 * 86_400_000), provider: 'demo' } });
+    await prisma.subscription.create({ data: { planId: pro.id, clinicId: clinic.id, status: 'ACTIVE', currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 365 * 86_400_000) } });
   }
   const dogId = (await prisma.species.findUniqueOrThrow({ where: { code: 'DOG' } })).id;
   const catId = (await prisma.species.findUniqueOrThrow({ where: { code: 'CAT' } })).id;

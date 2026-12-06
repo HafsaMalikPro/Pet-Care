@@ -1,7 +1,7 @@
 import {
   Activity, BarChart3, Bell, Bot, Building2, CalendarDays, CalendarRange, ClipboardList, CreditCard, FileText, FlaskConical, Flag, HeartPulse, Home,
   LayoutDashboard, LifeBuoy, MessageSquare, PackageSearch, PawPrint, Pill, Receipt, ScrollText, Settings, ShieldCheck, Sparkles, Star, Stethoscope,
-  Syringe, Users, UtensilsCrossed, Warehouse, Scissors, BookOpen, type LucideIcon,
+  Syringe, Users, UtensilsCrossed, Warehouse, Scissors, BookOpen, Server, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -27,6 +27,7 @@ export const OWNER_NAV: NavGroup[] = [
     { href: '/medical-records', label: 'Medical records', icon: FileText },
     { href: '/vaccinations', label: 'Vaccinations', icon: Syringe },
     { href: '/medications', label: 'Medications', icon: Pill },
+    { href: '/preventive-care', label: 'Preventive care', icon: ShieldCheck },
     { href: '/laboratory', label: 'Lab results', icon: FlaskConical },
   ] },
   { label: 'Daily care', items: [
@@ -84,12 +85,14 @@ export const ADMIN_NAV: NavGroup[] = [
   ] },
   { label: 'Platform', items: [
     { href: '/admin/catalogs', label: 'Catalogs', icon: BookOpen },
+    { href: '/admin/drug-interactions', label: 'Drug interactions', icon: Pill },
     { href: '/admin/subscriptions', label: 'Access tiers', icon: Sparkles },
     { href: '/admin/reviews', label: 'Reviews', icon: Star },
     { href: '/admin/content', label: 'Content', icon: FileText },
     { href: '/admin/support', label: 'Support', icon: LifeBuoy },
     { href: '/admin/reports', label: 'Reports', icon: BarChart3 },
     { href: '/admin/audit-logs', label: 'Audit logs', icon: ScrollText },
+    { href: '/admin/system', label: 'System health', icon: Server },
     { href: '/admin/settings', label: 'Settings & flags', icon: Flag },
   ] },
 ];
@@ -102,4 +105,15 @@ export function visibleNav(groups: NavGroup[], permissions?: string[]): NavGroup
   return groups
     .map((g) => ({ ...g, items: g.items.filter((it) => !it.perms || !permissions || it.perms.some((p) => permissions.includes(p))) }))
     .filter((g) => g.items.length > 0);
+}
+
+/**
+ * Whether the member may open `pathname` directly: the longest nav entry that prefixes the path decides, with the same
+ * any-of rule as the sidebar. Pages without a nav entry, or entries without `perms`, are allowed. UX only: the API
+ * enforces access; this keeps a direct URL from rendering a half-empty page for someone it is hidden from.
+ */
+export function pageAllowed(groups: NavGroup[], pathname: string, permissions: string[]): boolean {
+  const items = groups.flatMap((g) => g.items).filter((it) => pathname === it.href || pathname.startsWith(`${it.href}/`));
+  const best = items.sort((a, b) => b.href.length - a.href.length)[0];
+  return !best?.perms || best.perms.some((p) => permissions.includes(p));
 }

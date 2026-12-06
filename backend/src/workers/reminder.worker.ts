@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { PrismaService } from '../infrastructure/database/prisma.service';
 import { QueueService } from '../infrastructure/queues/queue.service';
-import { QUEUES, QueueName } from '../infrastructure/queues/queue-names';
+import { QUEUES, QueueName, workerConcurrency } from '../infrastructure/queues/queue-names';
 import { NotificationService } from '../modules/notifications/notification.service';
 import { buildReminderMessage, REMINDER_QUEUE_FOR } from './reminder-content';
 
@@ -56,8 +56,8 @@ abstract class ReminderProcessorBase extends WorkerHost {
     return this.delivery.deliver(job.data.reminderId);
   }
 }
-@Processor(QUEUES.appointmentReminders) export class AppointmentReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
-@Processor(QUEUES.vaccinationReminders) export class VaccinationReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
-@Processor(QUEUES.medicationReminders) export class MedicationReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
-@Processor(QUEUES.followUpReminders) export class FollowUpReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
-@Processor(QUEUES.careReminders) export class CareReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
+@Processor(QUEUES.appointmentReminders, { concurrency: workerConcurrency(QUEUES.appointmentReminders) }) export class AppointmentReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
+@Processor(QUEUES.vaccinationReminders, { concurrency: workerConcurrency(QUEUES.vaccinationReminders) }) export class VaccinationReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
+@Processor(QUEUES.medicationReminders, { concurrency: workerConcurrency(QUEUES.medicationReminders) }) export class MedicationReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
+@Processor(QUEUES.followUpReminders, { concurrency: workerConcurrency(QUEUES.followUpReminders) }) export class FollowUpReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }
+@Processor(QUEUES.careReminders, { concurrency: workerConcurrency(QUEUES.careReminders) }) export class CareReminderWorker extends ReminderProcessorBase { constructor(d: ReminderDelivery) { super(d); } }

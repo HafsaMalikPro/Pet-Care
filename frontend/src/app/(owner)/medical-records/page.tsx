@@ -4,10 +4,12 @@ import { FileText, History, Plus } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { DocumentsPanel } from '@/components/medical/documents-panel';
+import { RecordImportPanel } from '@/components/medical/record-import-panel';
 import { PetScopeBar } from '@/components/pets/pet-scope-bar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Select, Textarea } from '@/components/ui/input';
@@ -63,6 +65,12 @@ function RecordForm({ petId, record, onDone }: { petId: string; record?: RecordD
 function RecordDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['record', id], queryFn: () => api.get<RecordDetail>(`/medical-records/${id}`) });
   const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const qc = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => api.delete(`/medical-records/${id}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: petKeys.sub(q.data?.petId ?? '', 'records') }); qc.invalidateQueries({ queryKey: petKeys.sub(q.data?.petId ?? '', 'timeline') }); toast.success('Record deleted'); onClose(); },
+  });
   const r = q.data;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -82,11 +90,12 @@ function RecordDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold"><History className="h-3.5 w-3.5" /> Version history</p>
               <ul className="space-y-1">{r.versions.map((v) => <li key={v.id} className="text-xs text-muted-foreground">v{v.version} · {fmtDateTime(v.createdAt)} · {v.changedByName ?? 'Unknown'}{v.changeReason ? `: ${v.changeReason}` : ''}</li>)}</ul>
             </div>
-            {r.source === 'OWNER' && <Button variant="outline" onClick={() => setEditing(true)}>Edit record</Button>}
+            {r.source === 'OWNER' && <div className="flex gap-2"><Button variant="outline" onClick={() => setEditing(true)}>Edit record</Button><Button variant="ghost" onClick={() => setConfirmDelete(true)}>Delete</Button></div>}
             {r.source === 'CLINIC' && <p className="text-xs text-muted-foreground">Clinic records can’t be edited here. Corrections are added by the clinic as amendments, and the original is always kept.</p>}
           </div>
         ))}
       </DialogContent>
+      <ConfirmDialog open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete this record?" description="Your own entry is removed from the history. Clinic records are never deleted." confirmLabel="Delete record" tone="danger" loading={remove.isPending} onConfirm={() => remove.mutate()} />
     </Dialog>
   );
 }
@@ -105,7 +114,7 @@ function RecordsInner() {
       <PetScopeBar scope={scope} />
       {petId && (
         <Tabs defaultValue="records">
-          <TabsList><TabsTrigger value="records">Records</TabsTrigger><TabsTrigger value="documents">Documents</TabsTrigger></TabsList>
+          <TabsList><TabsTrigger value="records">Records</TabsTrigger><TabsTrigger value="documents">Documents</TabsTrigger><TabsTrigger value="import">Import with AI</TabsTrigger></TabsList>
           <TabsContent value="records">
             <div className="mb-3 flex items-center gap-2"><Select className="w-48" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source"><option value="">All sources</option><option value="CLINIC">Clinic-verified</option><option value="OWNER">Owner-entered</option></Select></div>
             {records.isLoading ? <CardSkeleton rows={4} /> : records.isError ? <ErrorState error={records.error} onRetry={() => records.refetch()} /> : !records.data?.length ? (
@@ -121,6 +130,7 @@ function RecordsInner() {
             )}
           </TabsContent>
           <TabsContent value="documents"><DocumentsPanel petId={petId} canUpload={isOwner} /></TabsContent>
+          <TabsContent value="import"><RecordImportPanel petId={petId} isOwner={isOwner} /></TabsContent>
         </Tabs>
       )}
       {adding && petId && <Dialog open onOpenChange={(o) => !o && setAdding(false)}><DialogContent title="Add a medical record" description="Saved as owner-entered."><RecordForm petId={petId} onDone={() => setAdding(false)} /></DialogContent></Dialog>}

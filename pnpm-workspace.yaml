@@ -10,10 +10,16 @@ allowBuilds:
   msgpackr-extract: true
   sharp: true
   '@scarf/scarf': false
-# Security overrides (pnpm audit). The Anthropic SDK declares zod as an optional peer (^3.25 || ^4);
-# pin it to a patched 4.x without affecting the frontend's own zod 3 dependency.
+# Security overrides (pnpm audit, 2026-11-25). Transitive build/CLI dependencies pinned to patched releases:
+#   effect, deepmerge-ts  <- prisma > @prisma/config   (ReDoS / stack exhaustion; CLI only)
+#   glob, minimatch       <- @nestjs/cli               (dev tooling only)
+#   zod                   <- @anthropic-ai/sdk peer; the frontend depends on zod 4 directly
 overrides:
   '@anthropic-ai/sdk>zod': ^4.6.6
+  'effect@<3.22.1': ^3.22.5
+  'deepmerge-ts@<8.0.0': ^8.0.2
+  'glob@>=9.0.0 <14.0.2': ^14.0.6
+  'minimatch@>=7.0.0 <11.0.1': ^11.0.9
 minimumReleaseAgeExclude:
   - '@aws-sdk/client-s3@3.1173.0'
   - '@aws-sdk/s3-request-presigner@3.1173.0'

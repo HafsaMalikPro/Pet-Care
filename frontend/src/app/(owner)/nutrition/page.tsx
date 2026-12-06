@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { CardSkeleton } from '@/components/ui/skeleton';
-import { EmptyState, InlineAlert } from '@/components/ui/states';
+import { EmptyState, ErrorState, InlineAlert, QueryBoundary } from '@/components/ui/states';
 import { Switch } from '@/components/ui/switch';
 import { petKeys, usePetScope } from '@/features/pets/hooks';
 import { api } from '@/lib/api';
@@ -43,7 +43,7 @@ function NutritionInner() {
             <Card className="lg:col-span-2">
               <CardHeader><CardTitle>Feeding plans</CardTitle></CardHeader>
               <CardContent>
-                {plans.isLoading ? <CardSkeleton /> : !plans.data?.length ? <EmptyState icon={UtensilsCrossed} title="No feeding plan" description="Add a feeding schedule to share with your household and get optional reminders." /> : (
+                {plans.isLoading ? <CardSkeleton /> : plans.isError ? <ErrorState error={plans.error} onRetry={() => plans.refetch()} /> : !plans.data?.length ? <EmptyState icon={UtensilsCrossed} title="No feeding plan" description="Add a feeding schedule to share with your household and get optional reminders." /> : (
                   <ul className="divide-y">{plans.data.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-center gap-3 py-3">
                       <div className="min-w-0 flex-1 text-sm"><p className="font-medium">{p.foodName} <Badge className="ml-1">{titleCase(p.foodType)}</Badge>{!p.active && <Badge className="ml-1">Inactive</Badge>}</p><p className="text-xs text-muted-foreground">{p.portionAmount} {p.portionUnit} at {p.timesOfDay.join(', ') || '—'}{p.notes ? ` · ${p.notes}` : ''}</p></div>
@@ -57,11 +57,11 @@ function NutritionInner() {
             </Card>
             <Card>
               <CardHeader><CardTitle>Recent meals</CardTitle></CardHeader>
-              <CardContent>{!logs.data?.length ? <p className="text-sm text-muted-foreground">No meals logged.</p> : <ul className="divide-y text-sm">{logs.data.slice(0, 15).map((l) => <li key={l.id} className="flex justify-between gap-2 py-2"><span>{l.foodName}{l.amount ? ` · ${l.amount} ${l.unit ?? ''}` : ''}{l.consumed !== 'ALL' ? <Badge tone="warning" className="ml-2">{l.consumed === 'NONE' ? 'Not eaten' : 'Partly eaten'}</Badge> : null}</span><span className="text-xs text-muted-foreground">{fmtDateTime(l.fedAt)}</span></li>)}</ul>}</CardContent>
+              <CardContent><QueryBoundary query={logs}>{!logs.data?.length ? <p className="text-sm text-muted-foreground">No meals logged.</p> : <ul className="divide-y text-sm">{logs.data.slice(0, 15).map((l) => <li key={l.id} className="flex justify-between gap-2 py-2"><span>{l.foodName}{l.amount ? ` · ${l.amount} ${l.unit ?? ''}` : ''}{l.consumed !== 'ALL' ? <Badge tone="warning" className="ml-2">{l.consumed === 'NONE' ? 'Not eaten' : 'Partly eaten'}</Badge> : null}</span><span className="text-xs text-muted-foreground">{fmtDateTime(l.fedAt)}</span></li>)}</ul>}</QueryBoundary></CardContent>
             </Card>
             <Card>
               <CardHeader><CardTitle>Diet history & notes</CardTitle><Button size="sm" variant="ghost" onClick={() => setNoteOpen(true)}><Plus /> Add</Button></CardHeader>
-              <CardContent>{!notes.data?.length ? <p className="text-sm text-muted-foreground">Record diet changes, appetite changes and food reactions.</p> : <ul className="divide-y text-sm">{notes.data.map((n) => <li key={n.id} className="py-2"><p><Badge className="mr-2">{titleCase(n.kind)}</Badge>{n.description}</p><p className="text-xs text-muted-foreground">{fmtDate(n.date)}</p></li>)}</ul>}</CardContent>
+              <CardContent><QueryBoundary query={notes}>{!notes.data?.length ? <p className="text-sm text-muted-foreground">Record diet changes, appetite changes and food reactions.</p> : <ul className="divide-y text-sm">{notes.data.map((n) => <li key={n.id} className="py-2"><p><Badge className="mr-2">{titleCase(n.kind)}</Badge>{n.description}</p><p className="text-xs text-muted-foreground">{fmtDate(n.date)}</p></li>)}</ul>}</QueryBoundary></CardContent>
             </Card>
           </div>
           <QuickFormDialog open={planOpen} onOpenChange={setPlanOpen} title="New feeding plan" fields={[{ name: 'foodName', label: 'Food', required: true }, { name: 'foodType', label: 'Type', type: 'select', options: FOOD_TYPES, required: true, defaultValue: 'DRY' }, { name: 'portionAmount', label: 'Portion amount', type: 'number', step: '0.01', required: true }, { name: 'portionUnit', label: 'Unit', type: 'select', options: ['g', 'cup', 'can', 'pouch', 'piece', 'ml', 'oz'].map((u) => [u, u]), required: true, defaultValue: 'g' }, { name: 'times', label: 'Times (comma separated)', hint: 'e.g. 07:30, 18:00', defaultValue: '07:30, 18:00' }, { name: 'reminders', label: 'Feeding reminders', type: 'checkbox' }, { name: 'notes', label: 'Notes', type: 'textarea' }]}

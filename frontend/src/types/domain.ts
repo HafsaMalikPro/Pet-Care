@@ -38,7 +38,7 @@ export interface Prescription {
   changes?: { id: string; changeType: string; reason: string | null; createdAt: string }[];
 }
 export interface Dose {
-  scheduleId: string; scheduledFor: string; pet: { id: string; name: string }; prescriptionId: string; source: Source; clinic: string | null; medicationName: string;
+  scheduleId: string; scheduledFor: string; /** IANA zone the schedule is anchored to (prescribed times are wall-clock times there). */ timezone?: string; pet: { id: string; name: string }; prescriptionId: string; source: Source; clinic: string | null; medicationName: string;
   strength: string | null; dosage: string; route: string; instructions: string | null; canLog: boolean;
   log: { id: string; status: 'GIVEN' | 'MISSED' | 'SKIPPED'; administeredAt: string | null; notes: string | null; sideEffects: string | null } | null;
 }

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'crypto';
-import { clinicApi, isoDay, ok, registerInUi, uniqueEmail, waitForEmail } from './helpers';
+import { API, clinicApi, isoDay, ok, registerInUi, uniqueEmail } from './helpers';
 
 /**
  * The critical journey from PROJECT_DOCUMENTATION §18.3, as one continuous scenario.
@@ -17,11 +17,9 @@ test('owner and clinic complete the full care journey', async ({ page }) => {
   const petName = `Juniper ${Date.now() % 10000}`;
 
   await test.step('1. Register an owner (and verify email)', async () => {
-    await registerInUi(page, { firstName: 'Erin', lastName: 'Tester', email, password });
-    const mail = await waitForEmail(email, /verify/i);
-    const token = /token=([^\s&]+)/.exec(mail.text)![1];
-    await page.goto(`/verify-email?token=${token}`);
-    await expect(page.getByText(/verified/i).first()).toBeVisible();
+    await registerInUi(page, { firstName: 'Erin', lastName: 'Tester', email, password }); // includes the emailed verification link
+    const me = await ok<{ emailVerified: boolean }>(page.request.get(`${API}/api/v1/auth/me`));
+    expect(me.emailVerified).toBe(true);
   });
 
   await test.step('2. Create a pet', async () => {

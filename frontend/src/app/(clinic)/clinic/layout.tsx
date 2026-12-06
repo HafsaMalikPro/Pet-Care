@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo } from 'react';
 import { AppShell, FullPageLoader } from '@/components/layout/app-shell';
-import { CLINIC_NAV } from '@/components/layout/nav';
+import { CLINIC_NAV, pageAllowed } from '@/components/layout/nav';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
 import { ClinicCtx } from '@/features/clinic/context';
@@ -52,7 +52,13 @@ function ClinicWorkspace({ children }: { children: React.ReactNode }) {
   ) : undefined;
   return (
     <ClinicCtx.Provider value={membership}>
-      <AppShell key={membership.clinicId} me={me} groups={CLINIC_NAV} permissions={membership.permissions} areaLabel={membership.name} banner={banner}>{children}</AppShell>
+      <AppShell key={membership.clinicId} me={me} groups={CLINIC_NAV} permissions={membership.permissions} areaLabel={membership.name} banner={banner}>
+        {pageAllowed(CLINIC_NAV, pathname, membership.permissions) ? children : (
+          <div className="mx-auto max-w-lg py-16" data-testid="page-forbidden">
+            <EmptyState icon={ShieldAlert} title="You don’t have access to this page" description="Your role at this clinic does not include this area. Ask your clinic administrator if you need it." action={<Button asChild><Link href="/clinic/dashboard">Go to the dashboard</Link></Button>} />
+          </div>
+        )}
+      </AppShell>
     </ClinicCtx.Provider>
   );
 }

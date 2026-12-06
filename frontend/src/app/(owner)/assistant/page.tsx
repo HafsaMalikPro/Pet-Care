@@ -3,13 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Bot, Send, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, Textarea } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { CardSkeleton } from '@/components/ui/skeleton';
-import { InlineAlert } from '@/components/ui/states';
+import { ErrorState, InlineAlert } from '@/components/ui/states';
 import { Switch } from '@/components/ui/switch';
 import { usePets } from '@/features/pets/hooks';
 import { api, errorMessage } from '@/lib/api';
@@ -45,11 +47,14 @@ export default function AssistantPage() {
     const c = await api.get<{ id: string; petId: string | null; messages: { role: 'user' | 'assistant'; content: string; escalation: boolean }[] }>(`/assistant/conversations/${id}`);
     setConversationId(c.id); setPetId(c.petId ?? ''); setTurns(c.messages); setStore(true);
   };
+  const [clearAll, setClearAll] = useState(false);
+  const delAll = useMutation({ mutationFn: () => api.delete<{ deleted: number }>('/assistant/conversations'), onSuccess: (r) => { setConversationId(null); setTurns([]); setClearAll(false); qc.invalidateQueries({ queryKey: ['assistant', 'conversations'] }); toast.success(`${r.deleted} conversation(s) deleted`); } });
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/assistant/conversations/${id}`), onSuccess: (_d, id) => { if (id === conversationId) { setConversationId(null); setTurns([]); } qc.invalidateQueries({ queryKey: ['assistant', 'conversations'] }); } });
   const reset = () => { setConversationId(null); setTurns([]); send.reset(); };
   const submit = (m = input) => { if (m.trim() && !send.isPending) send.mutate(m.trim()); };
 
   if (status.isLoading) return <CardSkeleton rows={4} />;
+  if (status.isError) return <ErrorState error={status.error} onRetry={() => status.refetch()} />;
   return (
     <>
       <PageHeader title="Care assistant" description="Plain-language explanations of your pet’s records and general care. It never diagnoses, prescribes or suggests doses." actions={<Badge tone="warning">Optional · AI</Badge>} />
@@ -80,13 +85,15 @@ export default function AssistantPage() {
           <div className="border-t p-3">
             {send.error && <InlineAlert tone="danger" className="mb-2">{errorMessage(send.error)}</InlineAlert>}
             <div className="flex gap-2"><Textarea rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} placeholder="Ask about your pet’s care or records…" maxLength={4000} aria-label="Message" /><Button onClick={() => submit()} loading={send.isPending} disabled={!input.trim()} aria-label="Send"><Send /></Button></div>
+            {petId && <p className="mt-2 text-[11px] text-muted-foreground" role="note" data-testid="assistant-privacy-note">Because you chose a pet, its basic profile and a summary of its records (allergies, conditions, vaccinations, prescriptions, recent consultations and lab results) are sent to the external AI service to answer your questions. Choose “No pet context” to share nothing about your pet.</p>}
             <p className="mt-2 text-[11px] text-muted-foreground">In an emergency, call your vet or an emergency clinic immediately. The assistant’s answers are never added to your pet’s medical record.</p>
           </div>
         </Card>
-        <Card><CardHeader><CardTitle>Saved conversations</CardTitle></CardHeader><CardContent>
+        <Card><CardHeader><CardTitle>Saved conversations</CardTitle>{!!saved.data?.length && <Button size="sm" variant="ghost" onClick={() => setClearAll(true)}>Delete all</Button>}</CardHeader><CardContent>
           {!saved.data?.length ? <p className="text-sm text-muted-foreground">None. Conversations are saved only if you switch on “Save this conversation”.</p> : <ul className="space-y-1 text-sm">{saved.data.map((c) => <li key={c.id} className="flex items-center justify-between gap-1"><button className={cn('min-w-0 cursor-pointer truncate text-left hover:underline', c.id === conversationId && 'font-medium')} onClick={() => void open(c.id)}>{c.title}<span className="block text-[11px] text-muted-foreground">{fromNow(c.updatedAt)}{c.retainUntil ? ` · deleted ${fromNow(c.retainUntil)}` : ''}</span></button><Button size="sm" variant="ghost" aria-label="Delete conversation" onClick={() => del.mutate(c.id)}><Trash2 /></Button></li>)}</ul>}
         </CardContent></Card>
       </div>
+      <ConfirmDialog open={clearAll} onOpenChange={setClearAll} title="Delete all saved conversations?" description="They are removed permanently. This cannot be undone." confirmLabel="Delete all" tone="danger" loading={delAll.isPending} onConfirm={() => delAll.mutate()} />
     </>
   );
 }

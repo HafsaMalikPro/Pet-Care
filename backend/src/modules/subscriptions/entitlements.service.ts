@@ -32,7 +32,7 @@ export class EntitlementsService {
 
   private async activePlan(where: { userId?: string; clinicId?: string }, fallbackCode: string) {
     const sub = await this.prisma.subscription.findFirst({
-      where: { ...where, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] }, currentPeriodEnd: { gt: new Date() } },
+      where: { ...where, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
       include: { plan: true },
       orderBy: { createdAt: 'desc' },
     });

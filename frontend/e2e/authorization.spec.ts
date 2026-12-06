@@ -1,5 +1,5 @@
 import { type APIRequestContext, type BrowserContext, expect, type Page, test } from '@playwright/test';
-import { API, clinicApi, ok, uniqueEmail, waitForEmail } from './helpers';
+import { API, apiLogin, clinicApi, ok, signInUi, uniqueEmail, waitForEmail } from './helpers';
 
 /**
  * Cross-user authorization through the real stack (Next.js → API → PostgreSQL/Redis → worker → email).
@@ -27,8 +27,10 @@ async function actor(browser: import('@playwright/test').Browser, firstName: str
     const csrf = (await ctx.cookies()).find((c) => c.name === 'pc_csrf')?.value ?? '';
     const r = await api.post(`${API}/api/v1/auth/register`, { data: { email, password: PASSWORD, firstName, lastName: 'E2E', acceptTerms: true }, headers: { 'X-CSRF-Token': csrf } });
     if (r.status() === 429) { await page.waitForTimeout((Number(r.headers()['retry-after'] ?? 30) + 1) * 1000); continue; } // honour the real rate limit
-    expect(r.status(), await r.text()).toBe(201);
-    const id = (await r.json()).data.user.id as string;
+    expect(r.status(), await r.text()).toBe(202); // no session, no account disclosure: sign in afterwards
+    const login = await apiLogin(api, `${API}/api/v1/auth/login`, { email, password: PASSWORD }, { 'X-CSRF-Token': csrf });
+    expect(login.status(), await login.text()).toBe(200);
+    const id = (await login.json()).data.user.id as string;
     return { ctx, page, api, email, id };
   }
   throw new Error('registration kept being rate limited');
@@ -163,10 +165,7 @@ test('signed-out visitors are sent to login, and the return path cannot redirect
   await page.goto('/pets');
   await page.waitForURL(/\/login\?next=%2Fpets/);
   await page.goto('/login?next=//evil.example');
-  await page.getByLabel('Email').fill('owner@demo.petcare.local');
-  await page.getByLabel('Password').fill(process.env.DEMO_PASSWORD ?? 'DemoPassword123');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL((u) => u.host === new URL(page.url()).host && !u.pathname.startsWith('/login'));
+  await signInUi(page, 'owner@demo.petcare.local', process.env.DEMO_PASSWORD ?? 'DemoPassword123');
   expect(new URL(page.url()).host).toBe('localhost:3000');
 });
 

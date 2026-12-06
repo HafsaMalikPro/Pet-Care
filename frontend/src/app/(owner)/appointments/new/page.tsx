@@ -14,7 +14,7 @@ import { Field } from '@/components/ui/field';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { CardSkeleton } from '@/components/ui/skeleton';
-import { EmptyState, InlineAlert } from '@/components/ui/states';
+import { EmptyState, ErrorState, InlineAlert } from '@/components/ui/states';
 import { Checkbox } from '@/components/ui/switch';
 import { usePets } from '@/features/pets/hooks';
 import { useSession } from '@/hooks/use-session';
@@ -92,7 +92,7 @@ function Wizard() {
       <PageHeader title="Book an appointment" description={c ? `${c.name}${branch ? ` · ${branch.name}` : ''}` : 'Choose your pet, a clinic and a time.'} />
       <Stepper step={step} />
       <Card><CardContent className="pt-5">
-        {step === 0 && (pets.isLoading ? <CardSkeleton /> : !pets.data?.length ? <EmptyState title="Add a pet first" action={<Button asChild><Link href="/pets/new">Add a pet</Link></Button>} /> : (
+        {step === 0 && (pets.isLoading ? <CardSkeleton /> : pets.isError ? <ErrorState error={pets.error} onRetry={() => pets.refetch()} /> : !pets.data?.length ? <EmptyState title="Add a pet first" action={<Button asChild><Link href="/pets/new">Add a pet</Link></Button>} /> : (
           <div className="grid gap-3 sm:grid-cols-2">{pets.data.filter((p) => p.status === 'ACTIVE').map((p) => (
             <button key={p.id} onClick={() => { setPetId(p.id); next(); }} className={cn('flex items-center gap-3 rounded-lg border p-3 text-left hover:border-primary/50 cursor-pointer', petId === p.id && 'border-primary bg-primary-soft')}>
               <PetAvatar pet={p} /><div><p className="font-medium">{p.name}</p><p className="text-xs text-muted-foreground">{p.species.name}</p></div>
@@ -106,10 +106,10 @@ function Wizard() {
             {c.branches.length > 1 && <Field label="Branch" htmlFor="b-branch"><Select id="b-branch" value={branch?.id} onChange={(e) => setBranchId(e.target.value)}>{c.branches.map((b) => <option key={b.id} value={b.id}>{b.name}, {b.city}</option>)}</Select></Field>}
             <Button onClick={next} disabled={!c.verified}>Continue</Button>
           </div>
-        ) : clinicId && clinic.isLoading ? <CardSkeleton /> : (
+        ) : clinicId && clinic.isLoading ? <CardSkeleton /> : clinicId && clinic.isError ? <ErrorState error={clinic.error} onRetry={() => clinic.refetch()} /> : (
           <div className="space-y-3">
             <form onSubmit={(e) => { e.preventDefault(); results.refetch(); }} className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" placeholder="Search clinics by name or city" value={search} onChange={(e) => setSearch(e.target.value)} /></form>
-            {results.isLoading ? <CardSkeleton /> : !results.data?.data.length ? <EmptyState icon={Building2} title="No clinics found" description="Search by name or city, or browse the directory." /> : results.data.data.map((r) => (
+            {results.isLoading ? <CardSkeleton /> : results.isError ? <ErrorState error={results.error} onRetry={() => results.refetch()} /> : !results.data?.data.length ? <EmptyState icon={Building2} title="No clinics found" description="Search by name or city, or browse the directory." /> : results.data.data.map((r) => (
               <button key={r.id} onClick={() => setClinicId(r.id)} className="flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left hover:border-primary/50 cursor-pointer">
                 <div><p className="font-medium">{r.name}</p><p className="text-xs text-muted-foreground">{r.address}</p></div><VerifiedBadge verified={r.verified} />
               </button>

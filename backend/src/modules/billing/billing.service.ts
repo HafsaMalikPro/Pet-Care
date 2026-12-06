@@ -38,10 +38,8 @@ export class BillingService {
   ) {}
 
   private serialize<T extends { subtotal: Prisma.Decimal; discountTotal: Prisma.Decimal; taxTotal: Prisma.Decimal; total: Prisma.Decimal; items?: { quantity: Prisma.Decimal; unitPrice: Prisma.Decimal; discountAmount: Prisma.Decimal; taxRatePercent: Prisma.Decimal; lineTotal: Prisma.Decimal }[] }>(i: T) {
-    // Legacy payment columns are never exposed.
-    const { amountPaid: _p, amountRefunded: _r, ...rest } = i as T & { amountPaid?: unknown; amountRefunded?: unknown };
     return {
-      ...rest,
+      ...i,
       subtotal: num(i.subtotal)!, discountTotal: num(i.discountTotal)!, taxTotal: num(i.taxTotal)!, total: num(i.total)!,
       items: i.items?.map((x) => ({ ...x, quantity: num(x.quantity)!, unitPrice: num(x.unitPrice)!, discountAmount: num(x.discountAmount)!, taxRatePercent: num(x.taxRatePercent)!, lineTotal: num(x.lineTotal)! })),
     };

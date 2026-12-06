@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
+import { OwnerAccessTier } from '@/components/account/access-tier';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,12 +12,13 @@ import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { CardSkeleton } from '@/components/ui/skeleton';
-import { InlineAlert } from '@/components/ui/states';
+import { ErrorState, InlineAlert } from '@/components/ui/states';
 import { Switch } from '@/components/ui/switch';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ME_KEY, useSession } from '@/hooks/use-session';
 import { api, errorMessage } from '@/lib/api';
+import { disablePush, enablePush, pushState, type PushState } from '@/lib/push';
 import { fmtDateTime, fromNow } from '@/lib/format';
 import { titleCase } from '@/lib/utils';
 import type { Me } from '@/types/api';
@@ -52,10 +54,41 @@ function ProfileForm({ me }: { me: Me }) {
 }
 
 interface Prefs { quietHoursStart: string | null; quietHoursEnd: string | null; channels: { push: boolean; sms: boolean }; preferences: { category: string; inApp: boolean; email: boolean; push: boolean; sms: boolean; leadTimeMinutes: number | null }[] }
+const PUSH_TEXT: Record<PushState, string> = {
+  unsupported: 'This browser does not support push notifications.',
+  unavailable: 'Browser push is not enabled on this PetCare deployment.',
+  denied: 'Notifications are blocked for PetCare in your browser settings. Allow them there, then try again.',
+  enabled: 'This device receives PetCare notifications for the categories switched on below.',
+  disabled: 'Get reminders and updates on this device even when PetCare is closed.',
+};
+
+function DevicePush() {
+  const qc = useQueryClient();
+  const state = useQuery({ queryKey: ['push-state'], queryFn: pushState, retry: false });
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => (on ? enablePush() : disablePush()),
+    onSuccess: (s) => { qc.setQueryData(['push-state'], s); if (s === 'enabled') toast.success('Notifications enabled on this device'); else if (s === 'denied') toast.error('Notifications are blocked in your browser settings'); },
+  });
+  if (state.isLoading) return <CardSkeleton rows={2} />;
+  if (state.isError) return <ErrorState error={state.error} onRetry={() => state.refetch()} />;
+  const s = state.data ?? 'unsupported';
+  return (
+    <Card data-testid="device-push">
+      <CardHeader><div><CardTitle>Notifications on this device</CardTitle><CardDescription>{PUSH_TEXT[s]}</CardDescription></div></CardHeader>
+      {(s === 'enabled' || s === 'disabled') && (
+        <CardContent>
+          <Button variant={s === 'enabled' ? 'outline' : 'default'} onClick={() => toggle.mutate(s !== 'enabled')} loading={toggle.isPending}>{s === 'enabled' ? 'Turn off on this device' : 'Turn on for this device'}</Button>
+        </CardContent>
+      )}
+    </Card>
+  );
+}
+
 function NotificationPrefs() {
   const q = useQuery({ queryKey: ['notification-preferences'], queryFn: () => api.get<Prefs>('/notification-preferences') });
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (!q.data) return <CardSkeleton rows={6} />;
-  return <PrefsForm initial={q.data} />;
+  return <div className="space-y-6"><DevicePush /><PrefsForm initial={q.data} /></div>;
 }
 
 function PrefsForm({ initial }: { initial: Prefs }) {
@@ -151,10 +184,11 @@ function SettingsInner() {
     <>
       <PageHeader title="Settings" />
       <Tabs defaultValue={tab}>
-        <TabsList><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="notifications">Notifications</TabsTrigger><TabsTrigger value="security">Security</TabsTrigger></TabsList>
+        <TabsList><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="notifications">Notifications</TabsTrigger><TabsTrigger value="security">Security</TabsTrigger><TabsTrigger value="plan">Access tier</TabsTrigger></TabsList>
         <TabsContent value="profile"><Profile /></TabsContent>
         <TabsContent value="notifications"><NotificationPrefs /></TabsContent>
         <TabsContent value="security"><Security /></TabsContent>
+        <TabsContent value="plan"><OwnerAccessTier /></TabsContent>
       </Tabs>
     </>
   );

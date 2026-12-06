@@ -12,7 +12,7 @@ import { ALLOWED_MIME } from '../../infrastructure/storage/file-signature';
 import { StorageService } from '../../infrastructure/storage/storage.service';
 import { AccessService } from '../permissions/access.service';
 import { EntitlementsService } from '../subscriptions/entitlements.service';
-import { DocumentProcessingService } from './document-processing.service';
+import { DocumentProcessingService, QUARANTINE_PREFIX } from './document-processing.service';
 
 export interface InitUpload {
   title: string;
@@ -73,7 +73,8 @@ export class DocumentsService {
 
   private async createDocument(p: { petId: string; clinicId: string | null; uploadedById: string; source: 'OWNER' | 'CLINIC'; input: InitUpload; meta: RequestMeta }) {
     const id = randomUUID();
-    const key = `documents/${p.petId}/${id}/v1-${randomUUID()}.${EXT[p.input.mimeType]}`;
+    // Upload URLs only ever target quarantine keys; processing snapshots the bytes to an immutable final key (SEC-01).
+    const key = `${QUARANTINE_PREFIX}/${p.petId}/${id}/v1-${randomUUID()}.${EXT[p.input.mimeType]}`;
     const doc = await this.prisma.medicalDocument.create({
       data: {
         id, petId: p.petId, clinicId: p.clinicId, uploadedById: p.uploadedById, category: p.input.category, title: p.input.title, description: p.input.description,
@@ -104,7 +105,7 @@ export class DocumentsService {
     this.validate(input);
     if (!ctx) await this.entitlements.assertStorage((await this.prisma.pet.findUniqueOrThrow({ where: { id: doc.petId! } })).primaryOwnerId, input.sizeBytes);
     const version = (doc.versions[0]?.version ?? 0) + 1;
-    const key = `documents/${doc.petId}/${doc.id}/v${version}-${randomUUID()}.${EXT[input.mimeType]}`;
+    const key = `${QUARANTINE_PREFIX}/${doc.petId}/${doc.id}/v${version}-${randomUUID()}.${EXT[input.mimeType]}`;
     await this.prisma.documentVersion.create({ data: { documentId, version, storageKey: key, fileName: input.fileName.slice(0, 200), mimeType: input.mimeType, sizeBytes: input.sizeBytes, checksumSha256: input.checksumSha256.toLowerCase(), uploadedById: user.id } });
     return { document: { id: doc.id, title: doc.title, status: doc.status }, version, ...(await this.uploadTarget(key, input.mimeType, input.sizeBytes)) };
   }
@@ -143,7 +144,9 @@ export class DocumentsService {
 
   private list(where: { petId: string; clinicId?: string; category?: DocumentCategory }) {
     return this.prisma.medicalDocument.findMany({
-      where: { ...where, deletedAt: null, status: { in: ['AVAILABLE', 'PROCESSING', 'PENDING_UPLOAD'] } },
+      // An unfinished first upload is shown only while it can still complete (signed upload URLs last at most an hour),
+      // so an interrupted upload never lingers as a blank "Processing…" entry.
+      where: { ...where, deletedAt: null, OR: [{ status: { in: ['AVAILABLE', 'PROCESSING'] } }, { status: 'PENDING_UPLOAD', createdAt: { gt: new Date(Date.now() - 3_600_000) } }] },
       orderBy: { createdAt: 'desc' },
       include: { versions: { where: { uploadStatus: 'AVAILABLE' }, orderBy: { version: 'desc' }, select: { version: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true, uploadedById: true, checksumSha256: true } }, clinic: { select: { id: true, name: true } } },
     });

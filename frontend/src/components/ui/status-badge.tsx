@@ -18,14 +18,14 @@ const MAP: Record<string, [string, Tone]> = {
   OWNER_REPORTED: ['Owner-entered', 'neutral'], AMENDED: ['Amended', 'accent'],
   // prescriptions
   ACTIVE: ['Active', 'success'], DISCONTINUED: ['Discontinued', 'danger'],
-  // invoices & payments
-  ISSUED: ['Issued', 'warning'], PARTIALLY_PAID: ['Partially paid', 'accent'], PAID: ['Paid', 'success'], VOID: ['Void', 'neutral'], REFUNDED: ['Refunded', 'neutral'],
-  SUCCEEDED: ['Succeeded', 'success'], FAILED: ['Failed', 'danger'], PARTIALLY_REFUNDED: ['Partially refunded', 'accent'],
+  // invoices
+  ISSUED: ['Issued', 'warning'], VOID: ['Void', 'neutral'],
+  FAILED: ['Failed', 'danger'],
   // misc
   GIVEN: ['Given', 'success'], MISSED: ['Missed', 'danger'], SKIPPED: ['Skipped', 'neutral'], ARCHIVED: ['Archived', 'neutral'], DECEASED: ['In memory', 'neutral'],
   AVAILABLE: ['Available', 'success'], PENDING_UPLOAD: ['Uploading', 'neutral'], OPEN: ['Open', 'warning'], RESOLVED: ['Resolved', 'success'], CLOSED: ['Closed', 'neutral'],
   PUBLISHED: ['Published', 'success'], HIDDEN: ['Hidden', 'neutral'], REMOVED: ['Removed', 'danger'], PENDING_MODERATION: ['In moderation', 'warning'],
-  TRIALING: ['Trial', 'info'], PAST_DUE: ['Past due', 'danger'], EXPIRED: ['Expired', 'neutral'], INVITED: ['Invited', 'warning'], DISABLED: ['Disabled', 'neutral'],
+  EXPIRED: ['Expired', 'neutral'], INVITED: ['Invited', 'warning'], DISABLED: ['Disabled', 'neutral'],
   DISPENSED: ['Dispensed', 'success'], QUEUED: ['Queued', 'neutral'], READY: ['Ready', 'success'], SENT: ['Sent', 'success'],
 };
 

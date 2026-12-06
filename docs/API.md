@@ -16,7 +16,7 @@ Base URL `https://api.<domain>/api/v1` in production (the browser calls it direc
 ## Resource map (abridged)
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /auth/register · /login · /refresh · /logout · /logout-all · /verify-email · /forgot-password · /reset-password`, `GET /auth/me`, native `POST /auth/token · /token/refresh · /token/revoke`, `POST /auth/socket-ticket`, Google OAuth, MFA, sessions (with `clientType` and `deviceName`), `POST/GET /auth/step-up` (re-authentication; sensitive endpoints answer `403 STEP_UP_REQUIRED` until done) |
+| Auth | `POST /auth/register` (always `202 { sent: true }`, no session: verify the email, then sign in) · `/login · /refresh · /logout · /logout-all · /verify-email · /forgot-password · /reset-password`, `GET /auth/me`, native `POST /auth/token · /token/refresh · /token/revoke`, `POST /auth/socket-ticket`, Google OAuth, MFA, sessions (with `clientType` and `deviceName`), `POST/GET /auth/step-up` (re-authentication; sensitive endpoints answer `403 STEP_UP_REQUIRED` until done) |
 | Pets | `GET/POST /pets`, `GET/PATCH /pets/:id`, archive/restore, `/pets/:id/timeline`, identifiers, allergies, conditions, insurance, contacts, `GET /dashboard/owner` |
 | Records | `/pets/:id/medical-records`, `/pets/:id/documents` (+ upload URL, complete, download URL), `/pets/:id/clinic-access` (consent grants) |
 | Care | `/pets/:id/vaccinations` (+ certificate PDF), `/prescriptions` (+ owner medication logs, today’s doses), nutrition, weight, activity, grooming, dental |

@@ -1,32 +1,107 @@
 # PetCare: Implementation Status
 
-_Last updated: 2026-11-25 · Hardening programme, Phase 1 (full system audit) complete. **Not deployed. Not production-ready** (see "Remaining risks and blockers" and section 0)._
+## Approved features (26 November 2026, latest)
+Design and as-built notes: `docs/APPROVED_FEATURES_DESIGN.md` · tests: `docs/TESTING_REPORT.md` · security: `docs/SECURITY_REVIEW.md` · open items: `docs/REMAINING_ISSUES.md`. Nothing was deployed or pushed.
+
+| Feature | Status |
+|---|---|
+| **Accurate push delivery**: provider acceptance is `ACCEPTED`; only a device acknowledgement from the service worker (HMAC-signed, per delivery) is `DELIVERED`; per-channel labels on the notifications page; a message counts as Delivered only on a device ack | **Verified**: integration (both DB roles), unit, and live through Google FCM in Chrome (ack → DELIVERED) |
+| **Message attachments**: photos and PDFs from owners and clinic staff; quarantine → verified final copy (size, type signature, SHA-256, ClamAV when enabled); private storage, 5-minute signed links, audited downloads; RLS; idempotent send; automatic upload retry; unsent uploads expire after 24 h | **Verified**: integration, BOLA sweep, component, Chrome (interrupted upload, byte-identical download). Malware scanning needs ClamAV in production |
+| **Drug-interaction checks**: licensed-source framework (sources, rows, veterinary review by a `CLINICAL_REVIEWER` other than the importer); clinic prescribing blocks contraindicated or major warnings until a reason is given (stored and audited); warnings show source, citation and reviewer; no AI; **ships with no data** | **Verified** with synthetic substances: integration, component, Chrome. Needs a licensed dataset and a veterinarian reviewer |
+| **AI-assisted record import**: owners pick a PDF or photo; Claude extracts only written facts, each with a verbatim excerpt; everything stays **pending** until the owner edits and confirms each item; confirmed items are owner-entered, unverified records with provenance | **Verified** with a test double of the model: integration, unit, component, Chrome (review flow; "not configured" without a key). Needs `ANTHROPIC_API_KEY`; real-document quality not evaluated |
+| Farm animals | **Deferred** (companion pets only) |
+| Database | 4 additive migrations (24 total); no drift |
+| Endpoints | 356 (19 new), all in the route sweep and API matrix |
+
+
+## Complaint-resolution round (26 November 2026)
+Details: `docs/USER_ISSUES_AND_SOLUTIONS.md` · tests: `docs/TESTING_REPORT.md` · security: `docs/SECURITY_REVIEW.md`.
+
+| Item | Status |
+|---|---|
+| Messages: idempotent sends (no duplicates on retry), Sent/Delivered/Read status, offline queue, Not sent + Retry/Edit, in-app notification for every clinic reply | **Verified**: integration (both DB roles), component tests, Chrome |
+| Uploads: **fixed 403 on every browser upload with local storage** (CSRF on signed URLs); automatic retry; resume at the failed step; abandoned uploads no longer show as blank documents and expire after 24 h | **Verified**: integration, component tests, Chrome |
+| Lab results: compare across visits (aligned tests, highlighted out-of-range values, trend) | **Verified**: unit tests (no Chrome test: one result per seeded pet) |
+| Notifications: nothing created when every channel is off; in-app hidden when off but restored if another channel fails; dead push subscriptions recorded as SKIPPED | **Verified**: integration |
+| Share links: "Vaccination proof only" scope for boarding, groomers and daycare | **Verified**: integration, Chrome |
+| Migrations | 19, all additive (3 new this round), fresh-database apply with no drift |
+| Pending tasks (26 Nov, latest) | **Verified:** lab trend chart; opt-in document access on share links; multipart uploads over 16 MB on S3/R2 (fixes production uploads, BUG-23); error boundaries and a not-found page (BUG-24); live FCM test of the dead-device path; 16 Google Play reviews added as evidence |
+| 1,000 concurrent users | Measured on the shared laptop: 0.01% errors, 0 cross-user leaks, p95 3.9 s (`docs/LOAD_TEST_RESULTS.md`). Production capacity needs staging hardware |
+
+
+## Competitor and complaint round (26 November 2026)
+Research: `docs/COMPETITOR_RESEARCH.md`, `docs/USER_COMPLAINT_ANALYSIS.md`, `docs/REVIEW_EVIDENCE_DATABASE.md` (17 verified review quotes from App Store pages; clinic-software findings are secondary, because Capterra blocks automated access).
+
+| Item | Status |
+|---|---|
+| Preventive care (deworming, flea & tick, heartworm): plans, dose history, derived due dates, reminders, double-dose guard, course end, dashboard card | **Verified**: 9 integration tests and a Chrome workflow |
+| Share with any vet: expiring, revocable, logged read-only links; public summary page | **Verified**: 7 integration tests and a Chrome workflow |
+| Reminder regression: a completed visit leaves no reminders, and stale ones are refused at send time | **Verified** |
+| Three more out-of-transaction queries fixed (grooming/dental, feeding and vaccination reminder sync), plus a static guard test | **Verified** (the guard fails if the vaccination fix is reverted) |
+| Share tokens redacted from request logs | **Verified** |
+| Endpoints | 336, all in the route sweep and API matrix |
+| Proposals not implemented | Consultation templates, clinical task queue, custom trackers, structured import, admin security view (`docs/FEATURE_ROADMAP.md`) |
+| Decisions needed | Livestock species, a drug-interaction data source, AI import, client merge (`docs/FEATURE_ROADMAP.md`) |
+| Not re-measured | Capacity at 1,000+ users: only the earlier laptop figure exists (p95 3.6 s at 1,000 VUs, `docs/LOAD_TEST_RESULTS.md`); it needs staging hardware |
+
+---
+_Sections below are earlier snapshots._
+
+
+_Last updated: 2026-11-25 · Hardening programme Phases 1–3 (audit, scalability, security) complete. **Not deployed. Ready for a staging deployment; not production-ready** (see section 0 and "Remaining risks and blockers")._
 
 Legend: **Verified** = automated tests executed and passing on this machine · **Implemented** = code exists, not proven against the real external service · **Pending** = not done.
 
 ## How to run (local)
-- PostgreSQL 15 (`petcare_dev`, `petcare_test`, `petcare_e2e`) and Redis via Homebrew; `pnpm install` (the pnpm store is outside iCloud, see `pnpm-workspace.yaml`).
-- API: `cd backend && node_modules/.bin/tsc -p tsconfig.build.json --outDir dist.nosync && node dist.nosync/main.js` (:4000, Swagger `/api/docs`). Worker: `node dist.nosync/worker.js`. Web: `cd frontend && pnpm dev` (:3000). Build into `dist.nosync`, not `dist`: iCloud evicts `dist`, and the API then hangs silently at start-up (seen twice on 2026-11-25).
+- Repository: `~/Projects/PetCare` (moved out of the iCloud-synced Desktop on 2026-11-25; git baseline commit `034ea38`).
+- PostgreSQL 15 (`petcare_dev`, `petcare_test`, `petcare_e2e`, `petcare_load`) and Redis via Homebrew; `pnpm install`.
+- API: `cd backend && pnpm build && node dist/main.js` (:4000, Swagger `/api/docs`; `dist.nosync` also works). Worker: `node dist/worker.js`. Health: `/api/v1/health/ready`, `/api/v1/health/workers`. Web: `cd frontend && pnpm dev` (:3000).
 - Production topology locally: build the web app with `NEXT_PUBLIC_API_URL=http://localhost:4000`; the browser then calls the API directly.
 - Demo logins: `admin@ / vet@ / reception@ / owner@demo.petcare.local`, password `DemoPassword123`.
 
 ---
 
-## 0. Hardening programme, Phase 1 audit (2026-11-25)
-Full audit documents: [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md), [`docs/PERFORMANCE_AUDIT.md`](docs/PERFORMANCE_AUDIT.md), [`docs/API_AUDIT.md`](docs/API_AUDIT.md).
+## 0. Hardening programme (2026-11-25): audit, scalability and security
+Documents: [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md), [`docs/PERFORMANCE_AUDIT.md`](docs/PERFORMANCE_AUDIT.md), [`docs/API_AUDIT.md`](docs/API_AUDIT.md), [`docs/LOAD_TEST_RESULTS.md`](docs/LOAD_TEST_RESULTS.md), [`docs/R2_SETUP.md`](docs/R2_SETUP.md).
 
-| | Critical | High | Medium | Low |
-|---|---|---|---|---|
-| Security | 0 | 3 | 9 | 7 |
-| Performance / scalability | 0 | 3 | 6 | 3 |
+| | Critical | High | Medium | Low | Status |
+|---|---|---|---|---|---|
+| Security | 0 | 3 | 10 | 8 | All fixed and covered by tests (2 extra findings, SEC-20 and SEC-21, surfaced during remediation) |
+| Performance / scalability | 0 | 3 | 6 | 3 | All fixed except PERF-11 (deliberately unchanged, reason documented) |
+| Functional bug | | | | | FUNC-01 directory filters (fixed, tested) |
 
-**High findings (to fix first):**
-- **SEC-01** Verified uploads can be overwritten through the still-valid signed upload URL, bypassing MIME, checksum and malware checks (code).
-- **SEC-02** Two tabs refreshing at once end the session (**reproduced**: `200` then `401 REFRESH_REUSED`).
-- **SEC-03** Google sign-in links to a pre-registered unverified account and keeps its password (account pre-hijacking, code).
-- **PERF-01** 2–3 DB queries per authenticated request in the guard · **PERF-02** pool, statement timeout and slow-query logging unconfigured · **PERF-03** 134 of 199 list queries without a row cap.
+**Evidence:** the 34 new integration tests were also run against the baseline commit: **25 fail there** (they detect the findings) and 9 are guards that pass on both. Existing tests were changed only where they encoded deliberately tightened behaviour (MFA step-up/replay, ciphertext prefix); no assertion was loosened. One fix was withdrawn to respect "never weaken security": a server-side refresh grace window (SEC-02 is fixed in the browser instead).
 
-Not done in Phase 1: dynamic IDOR sweep of every `:id` route, real R2 test (no credentials), any load test. **No capacity figure is claimed.**
+**Verified 2026-11-25 (all on this machine):**
+| Gate | Result |
+|---|---|
+| Backend `tsc` / ESLint | ✅ 0 errors / ✅ 0 errors (1 warning) |
+| Backend unit (Jest) | ✅ 51/51 (7 suites) |
+| Backend integration + security + worker (Jest, 18 suites) | ✅ **162/162** (128 existing + 34 new) |
+| Swagger contract | ✅ (325 operations, all summarized) |
+| Migration drift | ✅ `prisma migrate diff` produced only the new audit-log index |
+| Backend build | ✅ |
+| Frontend `tsc` (app + E2E) / ESLint | ✅ 0 / ✅ 0 errors (12 warnings, unchanged) |
+| Frontend unit/component (Vitest) | ✅ 83/83 (19 files) |
+| Frontend production build | ✅ 88 routes |
+| Playwright E2E in Google Chrome, production topology | ✅ 7/7 |
+| 5-role page smoke test in Google Chrome | ✅ 90 pages: 87 clean, 3 intended 403s (pages hidden from that role) |
+| Local load test (k6, 50 → 1,000 VUs) | ⚠️ Targets met to 250 VUs, at the edge at 500, **not met at 1,000** on this laptop; 0 cross-user leaks; see `docs/LOAD_TEST_RESULTS.md` |
+| Live R2 test | ⏭️ Not run: no test-bucket credentials (by decision). Setup guide: `docs/R2_SETUP.md` |
+
+**Not done yet:** dynamic BOLA sweep of every `:id` route (Phase 4 matrix); staging environment and a real capacity test; R2 live test; Phases 4–11 of the master prompt (API test matrix, seed/content, failure tests, DR docs).
+
+## 0b. Round 2 (2026-11-25): payment leftovers and remaining items
+| Item | Result | Evidence |
+|---|---|---|
+| Payment leftovers | **Removed**: payment/refund/transaction/webhook/subscription-invoice tables, invoice paid/refunded columns, plan prices and provider IDs, payment-only enum values; data converted | 2 migrations; `database.int-spec` asserts none remain; no drift |
+| SEC-22 registration enumeration | **Fixed**: always `202 { sent: true }`, constant floor, no session; squatter eviction on verification | `hardening.int-spec` SEC-22 (4 tests), `auth.int-spec`, `register.test.tsx` |
+| SEC-23 CSP | **Fixed**: per-request nonce + `'strict-dynamic'`, no `'unsafe-inline'` scripts | `proxy.test.ts`, `dom-sinks.test.ts`, Playwright `csp.spec.ts` (Chrome) |
+| SEC-24 dependencies | **Fixed**: `pnpm audit` → 0 vulnerabilities | zod 4, overrides; builds and tests rerun |
+| RLS stage 2a–2c | **Implemented** | 169/169 integration tests as the NOBYPASSRLS role; +0.3 ms/query |
+
+Verified after round 2 (this machine): backend tsc ✅, ESLint 0 errors (1 warning); backend unit 51/51; backend integration **169/169 as superuser and 169/169 as `petcare_app` (NOBYPASSRLS)**; frontend tsc ✅, ESLint 0 errors (12 warnings, unchanged); frontend production build ✅ (all routes dynamic); Playwright E2E in Chrome **9/9** (production topology); `pnpm audit` 0.
+Still not done: BOLA sweep of every `:id` route; R2 live test (no credentials); ClamAV against a real clamd (Docker not running); staging, monitoring, backup drill.
 
 ## 1. Architecture decisions (2026-11-24)
 | # | Decision | Where it is implemented / documented |
@@ -85,14 +160,12 @@ Reviewed gaps (backend, lowest line coverage): `pet-summary.service` 21%, `appoi
 4. **No monitoring or alerting** (errors, latency, queue backlog, failed jobs, uptime).
 
 **High:**
-5. RLS is stage 1 (9 tables, permissive without a tenant); see `docs/RLS.md`.
+5. RLS is stage 2a–2c (tenant on every clinic query, 31 tables) but not deny-by-default: owner, platform and worker paths rely on application authorization (stage 2d); see `docs/RLS.md`.
 6. Malware scanning (ClamAV) optional and not exercised in tests against a real clamd.
 7. Branch coverage about 50% backend, 26% frontend.
-8. Registration reveals existing emails (409, rate-limited).
 
 **Medium / accepted for now:**
-9. CSP requires `'unsafe-inline'` scripts (Next.js bootstrap).
-10. Accepted dependency advisories (above).
+9. CSP `'strict-dynamic'` trusts scripts created by trusted code (guarded by a no-DOM-sink test); styles keep `'unsafe-inline'`.
 11. Socket.IO scaling beyond one API instance needs the Redis adapter and sticky sessions.
 12. Google sign-in for native apps (PKCE plus token exchange) not implemented (web OAuth works).
 

@@ -33,9 +33,17 @@ describe('TOTP MFA', () => {
     expect(totp(secret, 59_000)).toBe('287082');
   });
   it('encrypts secrets at rest', () => {
-    const blob = encryptSecret('JBSWY3DPEHPK3PXP');
-    expect(blob).not.toContain('JBSWY3DP');
-    expect(decryptSecret(blob)).toBe('JBSWY3DPEHPK3PXP');
+    // Unit tests do not load .env: provide key material (the code refuses to encrypt without it, SEC-21).
+    const prev = process.env.DATA_ENCRYPTION_KEY;
+    process.env.DATA_ENCRYPTION_KEY = 'unit-test-key-0123456789abcdef-0123456789';
+    try {
+      const blob = encryptSecret('JBSWY3DPEHPK3PXP');
+      expect(blob).not.toContain('JBSWY3DP');
+      expect(blob.startsWith('v2.')).toBe(true);
+      expect(decryptSecret(blob)).toBe('JBSWY3DPEHPK3PXP');
+    } finally {
+      if (prev === undefined) delete process.env.DATA_ENCRYPTION_KEY; else process.env.DATA_ENCRYPTION_KEY = prev;
+    }
   });
 });
 

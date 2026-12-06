@@ -4,7 +4,7 @@ _Phase 1 audit, 2026-11-25. Inventory built from the live OpenAPI document (`GET
 execution results belong in `docs/API_TEST_RESULTS.md` (Phase 4); **this audit does not claim any endpoint passed a test.**_
 
 ## Inventory
-**323 operations**: 131 POST, 130 GET, 27 PATCH, 27 DELETE, 8 PUT. The Swagger contract test (`swagger.int-spec.ts`) already asserts that
+**323 operations at audit time** (325 after the 2026-11-25 changes, see the end): 131 POST, 130 GET, 27 PATCH, 27 DELETE, 8 PUT. The Swagger contract test (`swagger.int-spec.ts`) already asserts that
 every route is documented with a summary and that no payment paths exist.
 
 | Area (OpenAPI tag) | Ops | Area | Ops |
@@ -67,3 +67,22 @@ Plus two undocumented local-storage routes (`GET/PUT /files/:token`, excluded fr
 Generate `docs/API_TEST_MATRIX.md` from the OpenAPI document (one row per operation: auth, permission, resource check, DTO), then execute
 negative tests per operation (no auth, wrong role, other tenant, invalid body, non-existent ID) and record only executed results in
 `docs/API_TEST_RESULTS.md`.
+
+## Remediation status (2026-11-25)
+| ID | Status | Evidence |
+|---|---|---|
+| API-01 | **Fixed.** Oversized bodies → `413 PAYLOAD_TOO_LARGE`; malformed JSON → `400 MALFORMED_BODY`; both carry a request ID; parser text is never echoed. | `hardening.int-spec.ts` (fails on baseline) |
+| API-02 | **Fixed.** `GET /geocode` validates `q` (≤ 120), is limited to 20/min per IP, cached and provider-paced. (The route is `/api/v1/geocode`; the earlier table listed it under `clinics/`.) | `hardening.int-spec.ts` with a local fake provider |
+| API-03 | **Fixed where it mattered** (directory, inventory, maintenance jobs) plus keyset cursors for notifications and audit logs; `q` ≤ 200 characters on every paginated list. | Integration tests |
+| API-04 | Unchanged (documented semantics). | — |
+| API-05 | Unchanged (expected order: authentication before validation). | — |
+
+**New operations (325 in total):** `GET /health/workers` (public: worker count and last heartbeat age only) and
+`GET /admin/queues` (`platform:analytics.view`). The Swagger contract test passes with both documented.
+
+**Behaviour changes callers must know:**
+- `POST /auth/mfa/setup` and `POST /auth/mfa/disable` now require step-up (`403 STEP_UP_REQUIRED` otherwise; the web app's step-up
+  dialog handles it). A TOTP code is accepted only once.
+- `POST /auth/delete-account` for accounts without a password requires a recent re-authentication.
+- `GET /notifications` and `GET /admin/audit-logs` accept `cursor` (from `meta.nextCursor`); in cursor mode `meta.total` is -1.
+- A clinic no longer has access to a pet whose only appointments with it were cancelled (SEC-18).

@@ -18,12 +18,26 @@ import { assertPasswordAcceptable } from './password-policy';
 import { REDIS } from '../../infrastructure/redis/redis.module';
 import { STEP_UP_TTL_SECONDS, stepUpKey } from '../../common/authz/step-up';
 import { SOCKET_TICKET_TTL_SECONDS, socketTicketKey } from '../../common/authz/socket-ticket';
-import { decryptSecret, encryptSecret, newTotpSecret, verifyTotp } from './totp';
+import { decryptSecret, encryptSecret, isLegacySecret, matchTotp, newTotpSecret, verifyTotp } from './totp';
+import { AuthCacheService } from '../permissions/auth-cache.service';
 
 const SOCKET_TICKETS_PER_MINUTE = 60;
 const ARGON = { type: argon2.argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 } as const;
-const MAX_FAILED_LOGINS = 8;
+/**
+ * Lockout (SEC-04). Failures are counted per (account, client IP): 8 in 15 minutes block that IP for that account,
+ * so an attacker cannot lock a known user out from elsewhere. A much higher account-wide threshold still stops
+ * distributed guessing. Failed step-up and current-password checks count too.
+ */
+const MAX_FAILED_LOGINS_PER_IP = 8;
+const MAX_FAILED_LOGINS_ACCOUNT = 50;
 const LOCKOUT_WINDOW_MIN = 15;
+/** forgot-password answers no faster than this, so response time does not reveal whether an account exists (SEC-14). */
+const FORGOT_PASSWORD_MIN_MS = 400;
+/** Floor for every registration response (covers the argon2 hash plus account creation on this hardware). */
+const REGISTER_MIN_MS = 700;
+const REGISTER_NOTICE_INTERVAL_MS = 10 * 60_000;
+/** Lua: accept a TOTP time step only if it is newer than the last one used by this user (replay protection, SEC-05). */
+const TOTP_CONSUME = "local c = tonumber(redis.call('GET', KEYS[1]) or '-1') if c >= tonumber(ARGV[1]) then return 0 end redis.call('SET', KEYS[1], ARGV[1], 'EX', 300) return 1";
 
 @Injectable()
 export class AuthService {
@@ -39,7 +53,27 @@ export class AuthService {
     private readonly audit: AuditService,
     private readonly access: AccessService,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly authCache: AuthCacheService,
   ) {}
+
+  /** Verifies a TOTP code and marks its time step used: a code cannot be accepted twice (SEC-05). */
+  private async consumeTotp(userId: string, secret: string, code: string): Promise<boolean> {
+    const step = matchTotp(secret, code);
+    if (step === null) return false;
+    return (await this.redis.eval(TOTP_CONSUME, 1, `totp-used:${userId}`, String(step))) === 1;
+  }
+
+  /** Locked when this IP failed too often for the account, or the account as a whole is under attack. */
+  private async assertNotLocked(userId: string, ip: string | undefined) {
+    const since = new Date(Date.now() - LOCKOUT_WINDOW_MIN * 60_000);
+    const [fromIp, total] = await Promise.all([
+      this.prisma.loginEvent.count({ where: { userId, success: false, createdAt: { gt: since }, ipAddress: ip ?? null } }),
+      this.prisma.loginEvent.count({ where: { userId, success: false, createdAt: { gt: since } } }),
+    ]);
+    if (fromIp >= MAX_FAILED_LOGINS_PER_IP || total >= MAX_FAILED_LOGINS_ACCOUNT) {
+      throw new AppError('ACCOUNT_TEMPORARILY_LOCKED', `Too many failed attempts. Try again in ${LOCKOUT_WINDOW_MIN} minutes or reset your password.`, 429);
+    }
+  }
 
   private get appUrl() {
     return this.config.get<string>('app.appUrl')!;
@@ -49,33 +83,83 @@ export class AuthService {
     return argon2.hash(password, ARGON);
   }
 
+  /**
+   * Registration never reveals whether an address is already registered: every accepted request returns the same
+   * `{ sent: true }` after a constant minimum time, and no session is created (the user verifies, then signs in).
+   *  - new address        -> account created, verification email
+   *  - unverified account -> a fresh verification link that carries *this* sign-up's password; earlier links die.
+   *                          Verifying applies that password and clears the squatter's credentials (pre-hijacking).
+   *  - verified account   -> an "account already exists" notice with sign-in and reset links (rate-limited)
+   *  - disabled/deleted   -> nothing is sent
+   * Input validation (terms, password policy) runs before the lookup, so its errors are identical either way.
+   */
   async register(dto: RegisterDto, meta: RequestMeta) {
     if (!dto.acceptTerms) throw Errors.invalid('TERMS_REQUIRED', 'You must accept the Terms of Service and Privacy Policy');
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw Errors.conflict('EMAIL_IN_USE', 'An account with this email already exists');
     await assertPasswordAcceptable(dto.password, { email: dto.email, firstName: dto.firstName, lastName: dto.lastName });
-    const timezone = dto.timezone && isValidTimeZone(dto.timezone) ? dto.timezone : 'UTC';
+    const started = Date.now();
+    try {
+      await this.registerWork(dto, meta);
+    } finally {
+      // Infrastructure failures still surface as 500 (they do not depend on whether the address exists).
+      const wait = REGISTER_MIN_MS - (Date.now() - started);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait + Math.floor(Math.random() * 50)));
+    }
+    return { sent: true };
+  }
+
+  private async registerWork(dto: RegisterDto, meta: RequestMeta) {
     const passwordHash = await this.hash(dto.password);
+    const existing = await this.prisma.user.findUnique({ where: { email: dto.email }, include: { profile: { select: { firstName: true } } } });
+    if (existing) return this.registerExisting(existing, passwordHash, meta);
+    const timezone = dto.timezone && isValidTimeZone(dto.timezone) ? dto.timezone : 'UTC';
     const ownerRole = await this.prisma.role.findUniqueOrThrow({ where: { code: 'PET_OWNER' } });
-    const user = await this.prisma.$transaction(async (tx) => {
-      const u = await tx.user.create({
-        data: {
-          email: dto.email,
-          passwordHash,
-          profile: { create: { firstName: dto.firstName, lastName: dto.lastName, timezone, unitSystem: dto.unitSystem ?? 'METRIC' } },
-          roles: { create: { roleId: ownerRole.id } },
-        },
+    let user: { id: string; email: string };
+    try {
+      user = await this.prisma.$transaction(async (tx) => {
+        const u = await tx.user.create({
+          data: {
+            email: dto.email,
+            passwordHash,
+            profile: { create: { firstName: dto.firstName, lastName: dto.lastName, timezone, unitSystem: dto.unitSystem ?? 'METRIC' } },
+            roles: { create: { roleId: ownerRole.id } },
+          },
+        });
+        await tx.household.create({
+          data: { name: `${dto.firstName}'s household`, createdById: u.id, members: { create: { userId: u.id, role: 'PET_OWNER' } } },
+        });
+        return u;
       });
-      await tx.household.create({
-        data: { name: `${dto.firstName}'s household`, createdById: u.id, members: { create: { userId: u.id, role: 'PET_OWNER' } } },
-      });
-      return u;
-    });
+    } catch (e) {
+      // Concurrent registration of the same address: treat the loser exactly like an existing account.
+      if ((e as { code?: string }).code === 'P2002') {
+        const raced = await this.prisma.user.findUnique({ where: { email: dto.email }, include: { profile: { select: { firstName: true } } } });
+        if (raced) return this.registerExisting(raced, passwordHash, meta);
+      }
+      throw e;
+    }
     await this.sendVerification(user.id, user.email, dto.firstName);
     await this.audit.log({ actorId: user.id, action: 'auth.register', entityType: 'user', entityId: user.id, meta });
-    const tokens = await this.tokens.createSession(user.id, meta, true);
-    await this.prisma.loginEvent.create({ data: { userId: user.id, email: user.email, success: true, method: 'register', ipAddress: meta.ip, userAgent: meta.userAgent } });
-    return { tokens, me: await this.me(user.id) };
+  }
+
+  private async registerExisting(user: { id: string; email: string; status: string; emailVerifiedAt: Date | null; profile: { firstName: string } | null }, passwordHash: string, meta: RequestMeta) {
+    if (user.status !== 'ACTIVE') return;
+    const since = new Date(Date.now() - REGISTER_NOTICE_INTERVAL_MS);
+    if (!user.emailVerifiedAt) {
+      if (await this.prisma.emailVerification.count({ where: { userId: user.id, createdAt: { gt: since } } })) return;
+      await this.sendVerification(user.id, user.email, user.profile?.firstName, passwordHash);
+      await this.audit.log({ actorId: user.id, action: 'auth.register_unverified_existing', entityType: 'user', entityId: user.id, meta });
+      return;
+    }
+    if (await this.prisma.auditLog.count({ where: { entityType: 'user', entityId: user.id, action: 'auth.register_existing_notice', createdAt: { gt: since } } })) return;
+    const signIn = `${this.appUrl}/login`;
+    const reset = `${this.appUrl}/forgot-password`;
+    await this.mailer.send({
+      to: user.email,
+      subject: 'You already have a PetCare account',
+      text: `Someone tried to create a PetCare account with this email address, but you already have one.\n\nSign in: ${signIn}\nForgot your password? ${reset}\n\nIf this wasn't you, you can ignore this email. Your account has not been changed.`,
+      html: emailLayout('You already have an account', '<p>Someone tried to create a PetCare account with this email address, but you already have one. If this wasn\'t you, ignore this email: your account has not been changed.</p><p>Forgot your password? <a href="' + escapeHtml(reset) + '">Reset it here</a>.</p>', { label: 'Sign in', url: signIn }),
+    });
+    await this.audit.log({ actorId: user.id, action: 'auth.register_existing_notice', entityType: 'user', entityId: user.id, meta });
   }
 
   async login(dto: LoginDto, meta: RequestMeta, client: SessionClient = { type: 'WEB' }) {
@@ -83,14 +167,7 @@ export class AuthService {
     const recordFailure = (reason: string) =>
       this.prisma.loginEvent.create({ data: { userId: user?.id, email: dto.email, success: false, method: 'password', reason, ipAddress: meta.ip, userAgent: meta.userAgent } });
 
-    if (user) {
-      const recentFailures = await this.prisma.loginEvent.count({
-        where: { userId: user.id, success: false, createdAt: { gt: new Date(Date.now() - LOCKOUT_WINDOW_MIN * 60_000) } },
-      });
-      if (recentFailures >= MAX_FAILED_LOGINS) {
-        throw new AppError('ACCOUNT_TEMPORARILY_LOCKED', `Too many failed attempts. Try again in ${LOCKOUT_WINDOW_MIN} minutes or reset your password.`, 429);
-      }
-    }
+    if (user) await this.assertNotLocked(user.id, meta.ip);
     if (!user || !user.passwordHash || user.status !== 'ACTIVE') {
       this.dummyHash ??= this.hash('timing-equalizer-Password1');
       await argon2.verify(await this.dummyHash, dto.password).catch(() => false);
@@ -103,10 +180,12 @@ export class AuthService {
     }
     if (user.mfaEnabled) {
       if (!dto.mfaCode) throw new AppError('MFA_REQUIRED', 'Enter the 6-digit code from your authenticator app', 401);
-      if (!verifyTotp(decryptSecret(user.mfaSecret!), dto.mfaCode)) {
+      const secret = decryptSecret(user.mfaSecret!);
+      if (!(await this.consumeTotp(user.id, secret, dto.mfaCode))) {
         await recordFailure('bad_mfa');
         throw new AppError('MFA_INVALID', 'Invalid authentication code', 401);
       }
+      if (isLegacySecret(user.mfaSecret!)) await this.prisma.user.update({ where: { id: user.id }, data: { mfaSecret: encryptSecret(secret) } });
     }
     if (argon2.needsRehash(user.passwordHash, ARGON)) {
       await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: await this.hash(dto.password) } });
@@ -128,7 +207,13 @@ export class AuthService {
       user = await this.prisma.user.findUnique({ where: { email } });
       if (user) {
         await this.prisma.oAuthAccount.create({ data: { userId: user.id, provider: 'google', providerAccountId: profile.id } });
-        if (!user.emailVerifiedAt) await this.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+        if (!user.emailVerifiedAt) {
+          // Account pre-hijacking defence (SEC-03): an unverified account may have been registered by someone else with
+          // this address. Google has now proven ownership, so remove every credential the unverified account had.
+          user = await this.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date(), passwordHash: null, mfaEnabled: false, mfaSecret: null } });
+          await this.tokens.revokeAllSessions(user.id, 'OAUTH_LINKED_UNVERIFIED');
+          await this.audit.log({ actorId: user.id, action: 'auth.oauth_linked_unverified_account', entityType: 'user', entityId: user.id, metadata: { provider: 'google', credentialsCleared: true }, meta });
+        }
       } else {
         const ownerRole = await this.prisma.role.findUniqueOrThrow({ where: { code: 'PET_OWNER' } });
         user = await this.prisma.$transaction(async (tx) => {
@@ -147,19 +232,29 @@ export class AuthService {
     }
     if (user.status !== 'ACTIVE') throw new AppError('ACCOUNT_INACTIVE', 'This account is not active', 401);
     await this.prisma.loginEvent.create({ data: { userId: user.id, email, success: true, method: 'google', ipAddress: meta.ip, userAgent: meta.userAgent } });
-    return this.tokens.createSession(user.id, meta, true);
+    const tokens = await this.tokens.createSession(user.id, meta, true);
+    // A fresh Google sign-in is a re-authentication: accounts without a password can complete step-up actions this way (SEC-06).
+    await this.redis.set(stepUpKey(tokens.sessionId), '1', 'EX', STEP_UP_TTL_SECONDS);
+    return tokens;
   }
 
-  async sendVerification(userId: string, email: string, firstName?: string) {
+  /**
+   * Issues a verification link; earlier unused links for the account stop working. `pendingPasswordHash` binds the link
+   * to the credentials of the sign-up that requested it (re-registration of an unverified address).
+   */
+  async sendVerification(userId: string, email: string, firstName?: string, pendingPasswordHash?: string) {
     const token = randomToken(32);
     const hours = this.config.get<number>('auth.emailVerificationTtlHours') ?? 48;
-    await this.prisma.emailVerification.create({ data: { userId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + hours * 3_600_000) } });
+    await this.prisma.$transaction([
+      this.prisma.emailVerification.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } }),
+      this.prisma.emailVerification.create({ data: { userId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + hours * 3_600_000), pendingPasswordHash } }),
+    ]);
     const url = `${this.appUrl}/verify-email?token=${encodeURIComponent(token)}`;
     await this.mailer.send({
       to: email,
       subject: 'Verify your PetCare email address',
-      text: `Hi${firstName ? ` ${firstName}` : ''},\n\nConfirm your email address to finish setting up PetCare:\n${url}\n\nThis link expires in ${hours} hours.`,
-      html: emailLayout('Confirm your email address', `<p>Hi${firstName ? ` ${escapeHtml(firstName)}` : ''}, confirm your email address to finish setting up PetCare. This link expires in ${hours} hours.</p>`, { label: 'Verify email', url }),
+      text: `Hi${firstName ? ` ${firstName}` : ''},\n\nConfirm your email address to finish setting up PetCare:\n${url}\n\nThis link expires in ${hours} hours. If you didn't sign up for PetCare, ignore this email.`,
+      html: emailLayout('Confirm your email address', `<p>Hi${firstName ? ` ${escapeHtml(firstName)}` : ''}, confirm your email address to finish setting up PetCare. This link expires in ${hours} hours. If you didn't sign up, ignore this email.</p>`, { label: 'Verify email', url }),
     });
   }
 
@@ -172,18 +267,38 @@ export class AuthService {
     return { sent: true };
   }
 
-  async verifyEmail(token: string) {
+  async verifyEmail(token: string, meta?: RequestMeta) {
     const row = await this.prisma.emailVerification.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw Errors.badRequest('TOKEN_INVALID', 'This verification link is invalid or has expired');
-    await this.prisma.$transaction([
-      this.prisma.emailVerification.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
-      this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } }),
-    ]);
+    // Single use under concurrency: only the request that flips usedAt proceeds.
+    const claimed = await this.prisma.emailVerification.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
+    if (!claimed.count) throw Errors.badRequest('TOKEN_INVALID', 'This verification link is invalid or has expired');
+    if (row.pendingPasswordHash) {
+      // The inbox owner confirmed a re-registration: their password replaces every credential the unverified account had.
+      await this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date(), passwordHash: row.pendingPasswordHash, mfaEnabled: false, mfaSecret: null } });
+      await this.tokens.revokeAllSessions(row.userId, 'VERIFIED_REREGISTRATION');
+      await this.audit.log({ actorId: row.userId, action: 'auth.verified_reregistration', entityType: 'user', entityId: row.userId, metadata: { credentialsReplaced: true }, meta });
+    } else {
+      await this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } });
+    }
+    await this.authCache.invalidateUser(row.userId);
     return { verified: true };
   }
 
   /** Always succeeds (no account enumeration). */
   async forgotPassword(email: string, meta: RequestMeta) {
+    const started = Date.now();
+    try {
+      await this.forgotPasswordWork(email, meta);
+    } catch (e) {
+      this.logger.error(`Password reset request failed: ${(e as Error).message}`);
+    }
+    const wait = FORGOT_PASSWORD_MIN_MS - (Date.now() - started);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait + Math.floor(Math.random() * 50)));
+    return { sent: true };
+  }
+
+  private async forgotPasswordWork(email: string, meta: RequestMeta) {
     const user = await this.prisma.user.findUnique({ where: { email }, include: { profile: true } });
     if (user && user.status === 'ACTIVE') {
       const recent = await this.prisma.passwordReset.count({ where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60_000) } } });
@@ -201,7 +316,6 @@ export class AuthService {
         await this.audit.log({ actorId: user.id, action: 'auth.password_reset_requested', entityType: 'user', entityId: user.id, meta });
       }
     }
-    return { sent: true };
   }
 
   async resetPassword(token: string, password: string, meta: RequestMeta) {
@@ -209,10 +323,15 @@ export class AuthService {
     if (!row || row.usedAt || row.expiresAt < new Date()) throw Errors.badRequest('TOKEN_INVALID', 'This reset link is invalid or has expired');
     const owner = await this.prisma.user.findUniqueOrThrow({ where: { id: row.userId }, include: { profile: true } });
     await assertPasswordAcceptable(password, { email: owner.email, firstName: owner.profile?.firstName, lastName: owner.profile?.lastName });
-    await this.prisma.$transaction([
-      this.prisma.passwordReset.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
-      this.prisma.user.update({ where: { id: row.userId }, data: { passwordHash: await this.hash(password) } }),
-    ]);
+    const passwordHash = await this.hash(password);
+    await this.prisma.$transaction(async (tx) => {
+      // Consume atomically: of two concurrent requests with the same token only one succeeds (SEC-13).
+      const consumed = await tx.passwordReset.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
+      if (consumed.count !== 1) throw Errors.badRequest('TOKEN_INVALID', 'This reset link is invalid or has expired');
+      // Any other outstanding reset links for this account stop working too.
+      await tx.passwordReset.updateMany({ where: { userId: row.userId, usedAt: null }, data: { usedAt: new Date() } });
+      await tx.user.update({ where: { id: row.userId }, data: { passwordHash } });
+    });
     await this.tokens.revokeAllSessions(row.userId, 'PASSWORD_RESET');
     await this.audit.log({ actorId: row.userId, action: 'auth.password_reset', entityType: 'user', entityId: row.userId, meta });
     return { reset: true };
@@ -220,7 +339,10 @@ export class AuthService {
 
   async changePassword(userId: string, sessionId: string, dto: ChangePasswordDto, meta: RequestMeta) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await this.assertNotLocked(userId, meta.ip);
     if (!user.passwordHash || !(await argon2.verify(user.passwordHash, dto.currentPassword))) {
+      // Counted like a failed sign-in, so current-password guessing hits the lockout (SEC-06).
+      await this.prisma.loginEvent.create({ data: { userId, email: user.email, success: false, method: 'change_password', reason: 'bad_current_password', ipAddress: meta.ip, userAgent: meta.userAgent } });
       throw new AppError('INVALID_CREDENTIALS', 'Current password is incorrect', 401);
     }
     const profile = await this.prisma.userProfile.findUnique({ where: { userId } });
@@ -234,9 +356,10 @@ export class AuthService {
   /** Re-authentication for sensitive actions; marks the current session for 10 minutes. */
   async stepUp(userId: string, sessionId: string, dto: { password?: string; mfaCode?: string }, meta: RequestMeta) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await this.assertNotLocked(userId, meta.ip);
     let ok = false;
     if (user.passwordHash && dto.password) ok = await argon2.verify(user.passwordHash, dto.password);
-    if (user.mfaEnabled) ok = (ok || !user.passwordHash) && Boolean(dto.mfaCode) && verifyTotp(decryptSecret(user.mfaSecret!), dto.mfaCode!);
+    if (user.mfaEnabled) ok = (ok || !user.passwordHash) && Boolean(dto.mfaCode) && (await this.consumeTotp(userId, decryptSecret(user.mfaSecret!), dto.mfaCode!));
     if (!user.passwordHash && !user.mfaEnabled) throw new AppError('STEP_UP_UNAVAILABLE', 'Set a password or enable two-factor authentication in Settings to perform this action', 403);
     if (!ok) {
       await this.prisma.loginEvent.create({ data: { userId, email: user.email, success: false, method: 'step_up', reason: user.mfaEnabled && !dto.mfaCode ? 'mfa_required' : 'bad_credentials', ipAddress: meta.ip, userAgent: meta.userAgent } });
@@ -282,16 +405,20 @@ export class AuthService {
 
   async mfaEnable(userId: string, code: string, meta: RequestMeta) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    if (!user.mfaSecret || !verifyTotp(decryptSecret(user.mfaSecret), code)) throw new AppError('MFA_INVALID', 'Invalid authentication code', 400);
+    if (!user.mfaSecret || !(await this.consumeTotp(userId, decryptSecret(user.mfaSecret), code))) throw new AppError('MFA_INVALID', 'Invalid authentication code', 400);
     await this.prisma.user.update({ where: { id: userId }, data: { mfaEnabled: true } });
+    await this.authCache.invalidateUser(userId);
     await this.audit.log({ actorId: userId, action: 'auth.mfa_enabled', entityType: 'user', entityId: userId, meta });
     return { enabled: true };
   }
 
   async mfaDisable(userId: string, code: string, meta: RequestMeta) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    // The route requires step-up (password + a TOTP code, SEC-05). This code is checked again but not consumed, so the
+    // same code the user just entered for step-up is accepted within its window.
     if (!user.mfaEnabled || !user.mfaSecret || !verifyTotp(decryptSecret(user.mfaSecret), code)) throw new AppError('MFA_INVALID', 'Invalid authentication code', 400);
     await this.prisma.user.update({ where: { id: userId }, data: { mfaEnabled: false, mfaSecret: null } });
+    await this.authCache.invalidateUser(userId);
     await this.audit.log({ actorId: userId, action: 'auth.mfa_disabled', entityType: 'user', entityId: userId, meta });
     return { enabled: false };
   }
@@ -364,10 +491,15 @@ export class AuthService {
    * Pets are archived, not deleted; clinic-authored clinical records are retained by the clinic
    * (legal retention) but no longer linked to identifiable owner data.
    */
-  async deleteAccount(userId: string, password: string | undefined, meta: RequestMeta) {
+  async deleteAccount(userId: string, sessionId: string, password: string | undefined, meta: RequestMeta) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (user.passwordHash && (!password || !(await argon2.verify(user.passwordHash, password)))) {
       throw new AppError('INVALID_CREDENTIALS', 'Password is incorrect', 401);
+    }
+    // Accounts without a password (Google only) must have re-authenticated recently: a fresh Google sign-in or
+    // step-up with TOTP (SEC-06). A stolen session alone cannot delete the account.
+    if (!user.passwordHash && !(await this.redis.exists(stepUpKey(sessionId)))) {
+      throw new AppError('STEP_UP_REQUIRED', 'Please sign in with Google again to confirm it’s you, then delete your account', 403);
     }
     const ownsClinic = await this.prisma.clinicMember.count({ where: { userId, status: 'ACTIVE', roles: { has: 'CLINIC_ADMIN' } } });
     if (ownsClinic) {

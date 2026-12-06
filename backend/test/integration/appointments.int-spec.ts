@@ -64,6 +64,17 @@ describe('Appointment booking & lifecycle', () => {
     await book(owner, { ...body, reason: 'different' }, key).expect(422);
   });
 
+  it('answers every contender under heavy contention with 201 or 409, never a server error', async () => {
+    // Regression: concurrent inserts into the no-overlap exclusion constraint deadlocked (40P01) and timed out (P2028).
+    const startAt = await freshSlot();
+    const owners = await Promise.all(Array.from({ length: 12 }, () => registerUser(app)));
+    const pets = await Promise.all(owners.map((o) => createPet(app, o)));
+    const results = await Promise.all(owners.map((o, i) => book(o, bookBody(pets[i].id, startAt))));
+    expect(results.map((r) => r.status).filter((s) => s !== 201 && s !== 409)).toEqual([]);
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 409).every((r) => r.body.error.code === 'SLOT_UNAVAILABLE')).toBe(true);
+  });
+
   it('lets exactly one of many simultaneous bookings for the same slot succeed', async () => {
     const startAt = await freshSlot();
     const owners = await Promise.all(Array.from({ length: 6 }, () => registerUser(app)));
@@ -110,6 +121,22 @@ describe('Appointment booking & lifecycle', () => {
     const history = await prisma.appointmentStatusHistory.findMany({ where: { appointmentId: appt.id }, orderBy: { createdAt: 'asc' } });
     expect(history.map((h) => h.toStatus)).toEqual(['PENDING', 'CONFIRMED', 'PENDING', 'CONFIRMED', 'CANCELLED_BY_OWNER']);
     expect(await prisma.outboxEvent.count({ where: { aggregateId: appt.id } })).toBe(5);
+  });
+
+  it('a completed visit leaves no reminders behind, and a stale reminder is refused at send time (regression class: reminders for completed care)', async () => {
+    const owner = await registerUser(app);
+    const pet = await createPet(app, owner);
+    const appt = (await book(owner, bookBody(pet.id, await freshSlot())).expect(201)).body.data;
+    const H = clinicHeaders(clinic);
+    await http().post(`/api/v1/clinic/appointments/${appt.id}/confirm`).set(H).expect(200);
+    const before = await prisma.reminder.findMany({ where: { sourceId: appt.id, status: 'SCHEDULED' } });
+    expect(before.length).toBeGreaterThan(0);
+    await http().post(`/api/v1/clinic/appointments/${appt.id}/start`).set(H).expect(200);
+    await http().post(`/api/v1/clinic/appointments/${appt.id}/complete`).set(H).expect(200);
+    expect(await prisma.reminder.count({ where: { sourceId: appt.id, status: 'SCHEDULED' } })).toBe(0);
+    // Even a reminder that escaped cancellation would not be sent: the worker re-checks the appointment first.
+    const { buildReminderMessage } = await import('../../src/workers/reminder-content');
+    expect((await buildReminderMessage(prisma, before[0])).valid).toBe(false);
   });
 
   it('enforces the state machine and clinic-only actions', async () => {

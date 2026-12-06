@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { DocumentsPanel } from '@/components/medical/documents-panel';
 import { Timeline } from '@/components/medical/timeline';
 import { ClinicSharing } from '@/components/pets/clinic-sharing';
+import { VetShareLinks } from '@/components/pets/vet-share-links';
 import { HealthProfile } from '@/components/pets/health-profile';
 import { PetAvatar } from '@/components/pets/pet-avatar';
 import { Badge, DemoBadge } from '@/components/ui/badge';
@@ -138,7 +139,7 @@ export default function PetPage() {
           {canRecords && <TabsTrigger value="health">Health profile</TabsTrigger>}
           {canRecords && <TabsTrigger value="timeline">Medical timeline</TabsTrigger>}
           {canRecords && <TabsTrigger value="documents">Documents</TabsTrigger>}
-          {isOwner && <TabsTrigger value="sharing">Clinic sharing</TabsTrigger>}
+          {isOwner && <TabsTrigger value="sharing">Sharing</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview">
           <div className="grid gap-4 lg:grid-cols-3">
@@ -194,7 +195,7 @@ export default function PetPage() {
           </TabsContent>
         )}
         {canRecords && <TabsContent value="documents"><DocumentsPanel petId={p.id} canUpload={isOwner} /></TabsContent>}
-        {isOwner && <TabsContent value="sharing"><ClinicSharing petId={p.id} isOwner={isOwner} /></TabsContent>}
+        {isOwner && <TabsContent value="sharing" className="space-y-4"><ClinicSharing petId={p.id} isOwner={isOwner} /><VetShareLinks petId={p.id} /></TabsContent>}
       </Tabs>
       <ConfirmDialog open={confirmArchive} onOpenChange={setConfirmArchive} title={`Archive ${p.name}?`} description="Archived pets stop sending reminders but keep their full medical history. You can restore them any time." confirmLabel="Archive" loading={archive.isPending} onConfirm={() => archive.mutate()} />
     </>

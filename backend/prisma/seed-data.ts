@@ -90,19 +90,19 @@ export const MEDICAL_RECORD_CATEGORIES = ['CONSULTATION_NOTE', 'DIAGNOSIS', 'TRE
  * Essential medical records are never paywalled and exports always stay available.
  */
 export const PLANS = [
-  { code: 'FREE', name: 'Free', audience: 'OWNER', description: 'Everything you need to keep one or two pets healthy.', priceMonthly: 0, priceYearly: 0, sortOrder: 1,
+  { code: 'FREE', name: 'Free', audience: 'OWNER', description: 'Everything you need to keep one or two pets healthy.', sortOrder: 1,
     entitlements: { maxPets: 2, storageMb: 500, maxHouseholdMembers: 1, advancedAnalytics: false, advancedReports: false, reminderCustomization: false },
     features: ['Up to 2 pet profiles', 'Medical records, vaccinations and medications', 'Appointment booking and history', 'Basic reminders', '500 MB document storage', '1 shared caregiver', 'Full medical passport export'] },
-  { code: 'PREMIUM', name: 'Premium', audience: 'OWNER', description: 'For multi-pet households and pets with ongoing care.', priceMonthly: 0, priceYearly: 0, sortOrder: 2,
+  { code: 'PREMIUM', name: 'Premium', audience: 'OWNER', description: 'For multi-pet households and pets with ongoing care.', sortOrder: 2,
     entitlements: { maxPets: 25, storageMb: 10_240, maxHouseholdMembers: 10, advancedAnalytics: true, advancedReports: true, reminderCustomization: true },
     features: ['Up to 25 pets', 'Advanced health analytics', '10 GB document storage', 'Family collaboration (up to 10 members)', 'Advanced reports', 'Enhanced reminder customization'] },
-  { code: 'CLINIC_STARTER', name: 'Clinic Starter', audience: 'CLINIC', description: 'Run appointments and records for a small practice.', priceMonthly: 0, priceYearly: 0, sortOrder: 3,
+  { code: 'CLINIC_STARTER', name: 'Clinic Starter', audience: 'CLINIC', description: 'Run appointments and records for a small practice.', sortOrder: 3,
     entitlements: { maxBranches: 1, maxDoctors: 2, billing: false, inventory: false, advancedReports: false, automatedReminders: false, apiIntegrations: false },
     features: ['Clinic profile', 'Appointment management', 'Patient directory', 'Basic EMR', 'Staff management'] },
-  { code: 'CLINIC_PROFESSIONAL', name: 'Clinic Professional', audience: 'CLINIC', description: 'Complete practice management for growing clinics.', priceMonthly: 0, priceYearly: 0, sortOrder: 4,
+  { code: 'CLINIC_PROFESSIONAL', name: 'Clinic Professional', audience: 'CLINIC', description: 'Complete practice management for growing clinics.', sortOrder: 4,
     entitlements: { maxBranches: 3, maxDoctors: 15, billing: true, inventory: true, advancedReports: true, automatedReminders: true, apiIntegrations: false },
     features: ['Multi-doctor management', 'Invoicing', 'Inventory and pharmacy', 'Advanced reporting', 'Automated reminders', 'Up to 3 branches'] },
-  { code: 'CLINIC_ENTERPRISE', name: 'Clinic Enterprise', audience: 'CLINIC', description: 'Hospitals and groups with many branches.', priceMonthly: 0, priceYearly: 0, sortOrder: 5,
+  { code: 'CLINIC_ENTERPRISE', name: 'Clinic Enterprise', audience: 'CLINIC', description: 'Hospitals and groups with many branches.', sortOrder: 5,
     entitlements: { maxBranches: 1000, maxDoctors: 1000, billing: true, inventory: true, advancedReports: true, automatedReminders: true, apiIntegrations: true },
     features: ['Unlimited branches', 'Advanced roles', 'API integrations', 'Audit and compliance features', 'Advanced analytics'] },
 ] as const;

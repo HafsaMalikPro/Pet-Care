@@ -3,17 +3,32 @@ import { Prisma, RoleCode, UserStatus } from '@prisma/client';
 import type { AuthUser } from '../../common/authz/auth-user';
 import type { RequestMeta } from '../../common/decorators';
 import { Errors } from '../../common/errors';
-import { paginate, skipTake } from '../../common/pagination/pagination';
+import { Paginated, afterCursor, cursorPage, decodeCursor, nextCursorAfter, paginate, skipTake } from '../../common/pagination/pagination';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../../infrastructure/monitoring/audit.service';
+import { AuthCacheService } from '../permissions/auth-cache.service';
+import { QueueService } from '../../infrastructure/queues/queue.service';
+import { PublicCacheService } from '../../infrastructure/redis/public-cache.service';
+import { CATALOG_NS } from '../species/species.controller';
+import { ALL_QUEUES } from '../../infrastructure/queues/queue-names';
 
-const PLATFORM_ROLES: RoleCode[] = ['SUPER_ADMIN', 'PLATFORM_ADMIN'];
+const PLATFORM_ROLES: RoleCode[] = ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'CLINICAL_REVIEWER'];
 type Page = { page: number; pageSize: number };
 
 /** Platform administration (Part 19). Every mutating action is audit-logged (FR-ADM-01). */
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly authCache: AuthCacheService, private readonly queues: QueueService, private readonly publicCache: PublicCacheService) {}
+
+  /** Queue depth and the dead-letter set (failed jobs, bounded by FAILED_JOB_RETENTION) for operators (PERF-09, SEC-10). */
+  async queueStats() {
+    return Promise.all(ALL_QUEUES.map(async (name) => {
+      const q = this.queues.queue(name);
+      const counts = await q.getJobCounts('waiting', 'active', 'delayed', 'failed', 'paused', 'completed');
+      const recentFailures = (await q.getFailed(0, 4)).map((j) => ({ id: j.id, name: j.name, attemptsMade: j.attemptsMade, failedAt: j.finishedOn ? new Date(j.finishedOn).toISOString() : null, reason: (j.failedReason ?? '').slice(0, 200) }));
+      return { queue: name, counts, recentFailures };
+    }));
+  }
 
   // ───────────── analytics ─────────────
   async analytics(range: { from: Date; to: Date }) {
@@ -59,7 +74,7 @@ export class AdminService {
   async user(id: string) {
     const u = await this.prisma.user.findUnique({ where: { id }, select: { id: true, email: true, status: true, emailVerifiedAt: true, mfaEnabled: true, createdAt: true, lastLoginAt: true, profile: true, roles: { select: { role: { select: { code: true } } } }, clinicMemberships: { select: { roles: true, status: true, clinic: { select: { id: true, name: true } } } }, ownedPets: { select: { id: true, name: true, status: true, species: { select: { name: true } } } }, loginEvents: { orderBy: { createdAt: 'desc' }, take: 15, select: { success: true, method: true, ipAddress: true, reason: true, createdAt: true } } } });
     if (!u) throw Errors.notFound('User');
-    const subscription = await this.prisma.subscription.findFirst({ where: { userId: id, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } }, include: { plan: { select: { name: true } } } });
+    const subscription = await this.prisma.subscription.findFirst({ where: { userId: id, status: 'ACTIVE' }, include: { plan: { select: { name: true } } } });
     return { ...u, platformRoles: u.roles.map((r) => r.role.code), subscription };
   }
 
@@ -72,6 +87,7 @@ export class AdminService {
       this.prisma.user.update({ where: { id }, data: { status } }),
       ...(status === 'SUSPENDED' ? [this.prisma.userSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date(), revokeReason: 'SUSPENDED' } })] : []),
     ]);
+    await this.authCache.invalidateUser(id);
     await this.audit.log({ actorId: actor.id, action: status === 'SUSPENDED' ? 'admin.user_suspend' : 'admin.user_reactivate', entityType: 'user', entityId: id, before: { status: u.status }, after: { status }, metadata: { reason }, meta });
     return { id, status };
   }
@@ -88,6 +104,7 @@ export class AdminService {
       if (role === 'SUPER_ADMIN' && (await this.prisma.userRole.count({ where: { roleId: r.id } })) <= 1) throw Errors.conflict('LAST_SUPER_ADMIN', 'At least one super admin must remain');
       await this.prisma.userRole.deleteMany({ where: { userId: id, roleId: r.id } });
     }
+    await this.authCache.invalidateUser(id);
     await this.audit.log({ actorId: actor.id, action: grant ? 'admin.role_grant' : 'admin.role_revoke', entityType: 'user', entityId: id, metadata: { role }, meta });
     return this.user(id);
   }
@@ -143,13 +160,14 @@ export class AdminService {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') throw Errors.notFound('Catalog entry');
       throw e;
     }
+    await this.publicCache.invalidate(CATALOG_NS);
     await this.audit.log({ actorId: actor.id, action: `admin.catalog_${id ? 'update' : 'create'}`, entityType: kind, entityId: row.id, after: data, meta });
     return row;
   }
 
   // ───────────── access tiers (no payments) ─────────────
   async plans() {
-    const rows = await this.prisma.subscriptionPlan.findMany({ orderBy: [{ audience: 'asc' }, { sortOrder: 'asc' }], select: { id: true, code: true, name: true, audience: true, description: true, entitlements: true, features: true, isActive: true, _count: { select: { subscriptions: { where: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } } } } } } });
+    const rows = await this.prisma.subscriptionPlan.findMany({ orderBy: [{ audience: 'asc' }, { sortOrder: 'asc' }], select: { id: true, code: true, name: true, audience: true, description: true, entitlements: true, features: true, isActive: true, _count: { select: { subscriptions: { where: { status: 'ACTIVE' } } } } } });
     return rows;
   }
 
@@ -163,7 +181,7 @@ export class AdminService {
 
   async subscriptions(q: Page & { status?: string }) {
     const where: Prisma.SubscriptionWhereInput = q.status ? { status: q.status as Prisma.SubscriptionWhereInput['status'] } : {};
-    const [rows, total] = await Promise.all([this.prisma.subscription.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(q), select: { id: true, status: true, provider: true, currentPeriodEnd: true, createdAt: true, userId: true, clinicId: true, plan: { select: { name: true, code: true } } } }), this.prisma.subscription.count({ where })]);
+    const [rows, total] = await Promise.all([this.prisma.subscription.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(q), select: { id: true, status: true, currentPeriodEnd: true, createdAt: true, userId: true, clinicId: true, plan: { select: { name: true, code: true } } } }), this.prisma.subscription.count({ where })]);
     const [users, clinics] = await Promise.all([
       this.prisma.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.userId ? [r.userId] : [])) } }, select: { id: true, email: true } }),
       this.prisma.clinic.findMany({ where: { id: { in: rows.flatMap((r) => (r.clinicId ? [r.clinicId] : [])) } }, select: { id: true, name: true } }),
@@ -172,11 +190,20 @@ export class AdminService {
   }
 
   // ───────────── audit, settings, flags ─────────────
-  async auditLogs(q: Page & { action?: string; entityType?: string; actorId?: string; entityId?: string }) {
+  async auditLogs(q: Page & { action?: string; entityType?: string; actorId?: string; entityId?: string; cursor?: string }) {
     const where: Prisma.AuditLogWhereInput = { action: q.action ? { startsWith: q.action } : undefined, entityType: q.entityType, actorId: q.actorId, entityId: q.entityId };
-    const [rows, total] = await Promise.all([this.prisma.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, ...skipTake(q) }), this.prisma.auditLog.count({ where })]);
-    const actors = await this.prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId).filter((x): x is string => Boolean(x)))] } }, select: { id: true, email: true } });
-    return paginate(rows.map((r) => ({ ...r, actorEmail: actors.find((a) => a.id === r.actorId)?.email ?? null })), total, q);
+    const withActors = async <T extends { actorId: string | null }>(rows: T[]) => {
+      const actors = await this.prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId).filter((x): x is string => Boolean(x)))] } }, select: { id: true, email: true } });
+      return rows.map((r) => ({ ...r, actorEmail: actors.find((a) => a.id === r.actorId)?.email ?? null }));
+    };
+    if (q.cursor) {
+      // Keyset mode (PERF-03): constant cost at any depth, served by the (createdAt desc, id desc) index.
+      const rows = await this.prisma.auditLog.findMany({ where: { AND: [where, afterCursor(decodeCursor(q.cursor))] }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: q.pageSize + 1 });
+      const page = cursorPage(rows, q.pageSize);
+      return new Paginated(await withActors(page.data), page.meta);
+    }
+    const [rows, total] = await Promise.all([this.prisma.auditLog.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...skipTake(q) }), this.prisma.auditLog.count({ where })]);
+    return paginate(await withActors(rows), total, q, { nextCursor: nextCursorAfter(rows, total, q) });
   }
 
   settings() { return this.prisma.systemSetting.findMany({ orderBy: { key: 'asc' } }); }
@@ -184,6 +211,7 @@ export class AdminService {
   async setSetting(actor: AuthUser, key: string, value: unknown, meta: RequestMeta) {
     const before = await this.prisma.systemSetting.findUnique({ where: { key } });
     const row = await this.prisma.systemSetting.upsert({ where: { key }, update: { value: value as Prisma.InputJsonValue }, create: { key, value: value as Prisma.InputJsonValue } });
+    await this.publicCache.invalidate(CATALOG_NS);
     await this.audit.log({ actorId: actor.id, action: 'admin.setting_update', entityType: 'system_setting', entityId: key, before: before?.value, after: value, meta });
     return row;
   }

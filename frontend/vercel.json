@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "cd .. && sed -i '/^virtualStoreDir:/d' pnpm-workspace.yaml && corepack enable && pnpm install --frozen-lockfile --filter frontend...",
+  "buildCommand": "pnpm build"
+}

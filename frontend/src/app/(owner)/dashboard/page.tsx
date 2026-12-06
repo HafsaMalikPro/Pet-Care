@@ -1,6 +1,6 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, Bell, BookOpen, CalendarDays, ChevronRight, FileText, FlaskConical, PawPrint, Pill, Plus, Stethoscope, Syringe } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, BookOpen, CalendarDays, ChevronRight, FileText, FlaskConical, PawPrint, Pill, Plus, ShieldCheck, Stethoscope, Syringe } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { TodayDoses } from '@/components/medical/today-doses';
@@ -13,6 +13,7 @@ import { CardSkeleton, Skeleton } from '@/components/ui/skeleton';
 import { EmptyState, ErrorState } from '@/components/ui/states';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { usePets } from '@/features/pets/hooks';
+import { KIND_LABEL, type PreventiveKind } from '@/features/preventive/types';
 import { useSession } from '@/hooks/use-session';
 import { api } from '@/lib/api';
 import { fmtDateTime, fmtDay, petAge, weight } from '@/lib/format';
@@ -28,9 +29,10 @@ interface Dashboard {
   recentRecords: { id: string; title: string; occurredAt: string; source: string; pet: { id: string; name: string } }[];
   weightTrends: Record<string, { weightKg: number; measuredAt: string }[]>;
   upcomingReminders: { id: string; sourceType: string; kind: string; scheduledFor: string; pet: { id: string; name: string } | null }[];
+  preventiveDue?: { id: string; kind: PreventiveKind; productName: string; nextDueAt: string; overdue: boolean; pet: { id: string; name: string } }[];
 }
 
-const REMINDER_LABEL: Record<string, string> = { FOLLOW_UP: 'Follow-up visit', APPOINTMENT: 'Appointment reminder', VACCINATION: 'Vaccination due', GROOMING: 'Grooming due', DENTAL: 'Dental care due', FEEDING: 'Feeding' };
+const REMINDER_LABEL: Record<string, string> = { FOLLOW_UP: 'Follow-up visit', APPOINTMENT: 'Appointment reminder', VACCINATION: 'Vaccination due', GROOMING: 'Grooming due', DENTAL: 'Dental care due', FEEDING: 'Feeding', PREVENTIVE: 'Preventive care due' };
 
 function greeting() {
   const h = new Date().getHours();
@@ -153,8 +155,9 @@ export default function DashboardPage() {
                         <span className="text-[10px] font-semibold uppercase leading-none">{fmtDateTime(a.startAt, a.branch.timezone, 'MMM')}</span>
                         <span className="text-lg font-bold leading-tight">{fmtDateTime(a.startAt, a.branch.timezone, 'd')}</span>
                       </span>
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{a.pet.name} · {a.service?.name ?? 'Appointment'}</span><span className="block truncate text-xs text-muted-foreground">{fmtDateTime(a.startAt, a.branch.timezone, 'HH:mm')} · {a.doctor.displayName} · {a.clinic.name}</span></span>
-                      <StatusBadge status={a.status} />
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{a.pet.name} · {a.service?.name ?? 'Appointment'}</span><span className="block truncate text-xs text-muted-foreground">{fmtDateTime(a.startAt, a.branch.timezone, 'HH:mm')} · {a.doctor.displayName} · {a.clinic.name}</span>
+                        {/* Below the text: a long status label beside it squeezed the details to nothing in the narrow column. */}
+                        <span className="mt-1 block"><StatusBadge status={a.status} /></span></span>
                     </Link></li>
                   ))}</ul>
                 )}
@@ -198,6 +201,19 @@ export default function DashboardPage() {
               {!d?.vaccinesDue.length ? <p className="text-sm text-muted-foreground">Nothing due in the next 60 days.</p> : (
                 <ul className="space-y-3">{d.vaccinesDue.map((v) => (
                   <li key={v.id} className="flex items-start gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-warning-soft text-warning"><Syringe className="h-4 w-4" /></span><span className="min-w-0"><span className="block truncate text-sm font-semibold">{v.vaccineName}</span><span className="block text-xs text-muted-foreground">{v.pet.name} · {fmtDay(v.nextDueAt)}</span><DueLabel date={v.nextDueAt} /></span></li>
+                ))}</ul>
+              )}
+            </CardContent>
+          </Card>
+          <Card data-testid="preventive-due">
+            <CardHeader><CardTitle>Preventive care</CardTitle><SectionLink href="/preventive-care">View all</SectionLink></CardHeader>
+            <CardContent>
+              {!d?.preventiveDue?.length ? <p className="text-sm text-muted-foreground">No deworming, flea & tick or heartworm doses due in the next 14 days.</p> : (
+                <ul className="space-y-3">{d.preventiveDue.map((p) => (
+                  <li key={p.id} className="flex items-start gap-3">
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${p.overdue ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}><ShieldCheck className="h-4 w-4" /></span>
+                    <Link href={`/preventive-care?pet=${p.pet.id}`} className="min-w-0 text-sm hover:underline"><p className="font-medium">{p.pet.name}: {KIND_LABEL[p.kind]}</p><p className="text-xs text-muted-foreground">{p.productName} · {p.overdue ? 'overdue since' : 'due'} {fmtDay(p.nextDueAt)}</p></Link>
+                  </li>
                 ))}</ul>
               )}
             </CardContent>

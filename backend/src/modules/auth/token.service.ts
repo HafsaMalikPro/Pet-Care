@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors';
 import { randomToken, sha256 } from '../../common/utils/crypto';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../../infrastructure/monitoring/audit.service';
+import { AuthCacheService } from '../permissions/auth-cache.service';
 
 export interface IssuedTokens {
   accessToken: string;
@@ -28,6 +29,7 @@ export class TokenService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly audit: AuditService,
+    private readonly authCache: AuthCacheService,
   ) {}
 
   private get accessTtl() {
@@ -67,23 +69,24 @@ export class TokenService {
       await this.audit.log({ actorId: session.userId, action: 'auth.refresh_channel_mismatch', entityType: 'user_session', entityId: session.id, metadata: { expected: session.clientType, presented: channel }, meta });
       throw new AppError('REFRESH_INVALID', 'Session expired. Please sign in again.', 401);
     }
-    if (token.usedAt || token.revokedAt) {
-      // Reuse detected: revoke the session and every token in it.
-      await this.revokeSession(session.id, 'REFRESH_TOKEN_REUSE');
-      await this.audit.log({ actorId: session.userId, action: 'auth.refresh_reuse_detected', entityType: 'user_session', entityId: session.id, meta });
-      throw new AppError('REFRESH_REUSED', 'Session ended for your security. Please sign in again.', 401);
-    }
+    if (token.usedAt || token.revokedAt) return this.reuseDetected(session.id, session.userId, meta);
     if (session.revokedAt || token.expiresAt < new Date() || session.expiresAt < new Date()) {
       throw new AppError('REFRESH_INVALID', 'Session expired. Please sign in again.', 401);
     }
+    // Atomic consumption: of two concurrent requests with the same token only one wins; the other is reuse.
+    // Browsers avoid this legitimately by serializing refreshes across tabs (frontend lib/api.ts, SEC-02); reuse
+    // detection itself stays strict.
     const consumed = await this.prisma.refreshToken.updateMany({ where: { id: token.id, usedAt: null }, data: { usedAt: new Date() } });
-    if (consumed.count === 0) {
-      await this.revokeSession(session.id, 'REFRESH_TOKEN_REUSE');
-      throw new AppError('REFRESH_REUSED', 'Session ended for your security. Please sign in again.', 401);
-    }
+    if (consumed.count === 0) return this.reuseDetected(session.id, session.userId, meta);
     await this.prisma.userSession.update({ where: { id: session.id }, data: { lastSeenAt: new Date(), ipAddress: meta.ip ?? session.ipAddress } });
     const issued = await this.issue(session.userId, session.id, session.expiresAt);
     return { ...issued, userId: session.userId };
+  }
+
+  private async reuseDetected(sessionId: string, userId: string, meta: { ip?: string; userAgent?: string }): Promise<never> {
+    await this.revokeSession(sessionId, 'REFRESH_TOKEN_REUSE');
+    await this.audit.log({ actorId: userId, action: 'auth.refresh_reuse_detected', entityType: 'user_session', entityId: sessionId, meta });
+    throw new AppError('REFRESH_REUSED', 'Session ended for your security. Please sign in again.', 401);
   }
 
   /** Native sign-out: revoke the session owning this refresh token. Silent for unknown tokens (no oracle). */
@@ -93,15 +96,24 @@ export class TokenService {
   }
 
   async revokeSession(sessionId: string, reason: string) {
+    const owner = await this.prisma.userSession.findUnique({ where: { id: sessionId }, select: { userId: true } });
     await this.prisma.$transaction([
       this.prisma.userSession.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: new Date(), revokeReason: reason } }),
       this.prisma.refreshToken.updateMany({ where: { sessionId, revokedAt: null }, data: { revokedAt: new Date() } }),
     ]);
+    await this.authCache.invalidateUser(owner?.userId);
   }
 
   async revokeAllSessions(userId: string, reason: string, exceptSessionId?: string) {
     const sessions = await this.prisma.userSession.findMany({ where: { userId, revokedAt: null, id: exceptSessionId ? { not: exceptSessionId } : undefined }, select: { id: true } });
-    for (const s of sessions) await this.revokeSession(s.id, reason);
+    if (sessions.length) {
+      const ids = sessions.map((s) => s.id);
+      await this.prisma.$transaction([
+        this.prisma.userSession.updateMany({ where: { id: { in: ids }, revokedAt: null }, data: { revokedAt: new Date(), revokeReason: reason } }),
+        this.prisma.refreshToken.updateMany({ where: { sessionId: { in: ids }, revokedAt: null }, data: { revokedAt: new Date() } }),
+      ]);
+    }
+    await this.authCache.invalidateUser(userId);
     return sessions.length;
   }
 }

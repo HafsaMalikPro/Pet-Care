@@ -9,7 +9,7 @@ import { Errors } from '../../common/errors';
 import { HHMM, isValidTimeZone } from '../../common/utils/time';
 import { PrescriptionsService } from './prescriptions.service';
 
-class ItemDto {
+class PrescriptionItemDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() medicationId?: string;
   @ApiProperty() @IsString() @Length(1, 160) medicationName: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) activeIngredient?: string;
@@ -26,13 +26,18 @@ class ItemDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) instructions?: string;
   @ApiPropertyOptional({ description: 'Where legally permitted' }) @IsOptional() @IsInt() @Min(0) @Max(12) refillsAllowed?: number;
 }
+class InteractionAckDto {
+  @ApiProperty({ description: 'Why the prescription goes ahead despite the warnings' }) @IsString() @Length(10, 2000) reason: string;
+  @ApiProperty({ type: [String], description: 'Every blocking warning shown' }) @IsArray() @ArrayMaxSize(100) @IsUUID('4', { each: true }) interactionIds: string[];
+}
 export class PrescriptionDto {
-  @ApiProperty({ type: [ItemDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[];
+  @ApiProperty({ type: [PrescriptionItemDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PrescriptionItemDto) items: PrescriptionItemDto[];
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) notes?: string;
   @ApiPropertyOptional({ description: 'Owner-reported: name of the prescribing vet' }) @IsOptional() @IsString() @MaxLength(160) prescriberName?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() consultationId?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() doctorId?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() petId?: string;
+  @ApiPropertyOptional({ type: InteractionAckDto, description: 'Clinic only: acknowledgement of contraindicated or major interaction warnings' }) @IsOptional() @ValidateNested() @Type(() => InteractionAckDto) interactionAcknowledgement?: InteractionAckDto;
 }
 class UpdatePrescriptionDto extends PrescriptionDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
